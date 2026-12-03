@@ -1,0 +1,13 @@
+{
+  "name": "credential sidecar spike",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:5-26-trixie",
+  // Joins the holder's network namespace (holder, sidecar and redirect are
+  // started by devsy.sh, standing in for what Devsy would do).
+  "runArgs": ["--network=container:shspike-pod"],
+  "remoteUser": "node",
+  "customizations": {
+    "devsy": {
+      "onSecretsChangedCommand": "bash .devcontainer/secrets-changed.sh"
+    }
+  }
+}

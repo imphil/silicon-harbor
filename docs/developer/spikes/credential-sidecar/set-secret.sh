@@ -1,16 +1,12 @@
 #!/bin/sh
-# Host side ("Silicon Harbor"): set-secret.sh <dir> <name> <header value>
-# Writes the SDS file atomically (rename), which Envoy watches.
+# Host side, the way Silicon Harbor would deliver a token:
+#   printf '%s' "<Authorization header value>" | set-secret.sh <sidecar> <name>
+# The value travels on stdin (never on a command line) through `docker exec`
+# into the sidecar's tmpfs, so it never touches a disk and doesn't depend on
+# file-change events crossing a bind mount (Rancher Desktop's VM). The rename
+# makes Envoy load it.
 set -eu
-dir=$1 name=$2 value=$3
-tmp="$dir/.$name.tmp"
-cat > "$tmp" <<EOF
-resources:
-- "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
-  name: $name
-  generic_secret:
-    secret:
-      inline_string: "$value"
-EOF
-chmod 644 "$tmp"
-mv "$tmp" "$dir/$name.yaml"
+sidecar=$1 name=$2
+value=$(cat)
+printf 'resources:\n- "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret\n  name: %s\n  generic_secret:\n    secret:\n      inline_string: "%s"\n' "$name" "$value" |
+  docker exec -i "$sidecar" sh -c "cat > /etc/envoy/sds/.$name.tmp && mv /etc/envoy/sds/.$name.tmp /etc/envoy/sds/$name.yaml"

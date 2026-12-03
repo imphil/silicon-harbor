@@ -49,6 +49,7 @@ check "git push" as_dev sh -c 'cd /tmp/demo && echo change >> README && git comm
 check "git ls-remote sees the push" as_dev git ls-remote https://github.ibm.com/org/demo.git main
 
 echo "== Artifactory"
+check "HTTP/2 between client and sidecar" as_dev sh -c 'v=$(curl -sS -o /dev/null -w "%{http_version}" --http2 -H "Authorization: Bearer $ARTIFACTORY_TOKEN" https://eu.artifactory.swg-devops.com/artifactory/api/system/ping) && echo "HTTP/$v" && [ "$v" = 2 ]'
 check "curl ping with the placeholder" as_dev curl -sSf -H "Authorization: Bearer $ARTIFACTORY_TOKEN" https://eu.artifactory.swg-devops.com/artifactory/api/system/ping
 NODE_FETCH='fetch("https://eu.artifactory.swg-devops.com/artifactory/api/system/ping",{headers:{authorization:"Bearer "+process.env.ARTIFACTORY_TOKEN}}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r}).then(r=>r.text()).then(t=>console.log(t)).catch(e=>{console.error(e.cause?.code||e.message);process.exit(1)})'
 refuse "node fetch, default trust (bundled CAs only)" as_dev node -e "$NODE_FETCH"

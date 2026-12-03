@@ -8,6 +8,7 @@ arrived (none, placeholder, accepted, other), never the value.
 import base64
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -98,14 +99,25 @@ class Handler(BaseHTTPRequestHandler):
 
         path = self.path.split("?")[0]
         if host == GITHUB:
+            scopes = [("X-OAuth-Scopes", "repo, read:org")]
+            if path in ("/api/v3", "/api/v3/"):
+                return self.reply(200, "{}", "application/json", scopes)
             if path == "/api/v3/user":
-                return self.reply(200, json.dumps({"login": "demo"}), "application/json")
+                return self.reply(200, json.dumps({"login": "demo"}), "application/json", scopes)
+            if path == "/api/graphql":
+                return self.reply(200, json.dumps({"data": {"viewer": {"login": "demo"}}}), "application/json", scopes)
             if ".git/" in path:
                 return self.git(body)
         if host == ARTIFACTORY:
             prefix = "/artifactory/api/pypi/pypi"
             if path == "/artifactory/api/system/ping":
                 return self.reply(200, "OK")
+            if path == "/artifactory/api/system/version":
+                version = {"version": "7.117.5", "revision": "1", "addons": []}
+                return self.reply(200, json.dumps(version), "application/json")
+            static = self.static(path)
+            if static:
+                return static
             if path == f"{prefix}/simple/shdemo/":
                 wheel = open(os.path.join(FILES, "wheel.name")).read().strip()
                 digest = open(os.path.join(FILES, "wheel.sha256")).read().strip()
@@ -116,6 +128,25 @@ class Handler(BaseHTTPRequestHandler):
                 name = os.path.basename(path)
                 return self.reply(200, open(os.path.join(FILES, name), "rb").read(), "application/octet-stream")
         return self.reply(404, "not found")
+
+    def static(self, path):
+        """Files under FILES/artifactory/ (Maven, npm, conda and RPM repositories).
+
+        npm package metadata (/api/npm/<repo>/<name>) is stored as <name>.json,
+        because <name>/ is also the directory of its tarballs.
+        """
+        if not path.startswith("/artifactory/") or ".." in path:
+            return None
+        rel = path[len("/artifactory/"):]
+        if re.fullmatch(r"api/npm/[^/]+/[^/]+", rel):
+            rel += ".json"
+        file = os.path.join(FILES, "artifactory", rel)
+        if not os.path.isfile(file):
+            return None
+        types = {".json": "application/json", ".xml": "application/xml", ".pom": "application/xml"}
+        ctype = types.get(os.path.splitext(file)[1], "application/octet-stream")
+        with open(file, "rb") as f:
+            return self.reply(200, f.read(), ctype) or True
 
     def git(self, body):
         path, _, query = self.path.partition("?")
