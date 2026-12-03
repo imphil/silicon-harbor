@@ -14,6 +14,7 @@ devsy/cli-contract
 devsy/fork
 requirements
 credentials
+credential-sidecar-plan
 ```
 
 ```{toctree}
