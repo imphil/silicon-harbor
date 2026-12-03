@@ -22,24 +22,25 @@ Docker network, not the real services.
 
 ### Sidecar behaviour (`run.sh`)
 
-| Check                                                                                | Result                                                                                                |
-| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `curl` to the github.ibm.com API, placeholder as `token`, `Bearer` or Basic password | ✅ upstream receives the real token                                                                   |
-| `curl` to the API with no credentials                                                | ✅ passed through, no token added (401)                                                               |
-| `curl` with a token that isn't the placeholder                                       | ✅ passed through unchanged (401)                                                                     |
-| `curl` with Artifactory's placeholder sent to github.ibm.com                         | ✅ passed through unchanged (401)                                                                     |
-| `curl` that sets the sidecar's internal marker header itself                         | ✅ marker removed, no token added (401)                                                               |
-| `git clone` and `git push` over HTTPS (netrc with placeholders)                      | ✅ git asks without credentials, gets 401, retries with the placeholder                               |
-| HTTP/2 between client and sidecar                                                    | ✅                                                                                                    |
-| Host that isn't intercepted (`other.example.com`)                                    | ✅ receives exactly what the client sent (the placeholder), certificate from the real CA              |
-| DNS in the dev container                                                             | ✅ Docker's embedded DNS (`127.0.0.11`), through the holder's network                                 |
-| Rotation: new token delivered with `docker exec`                                     | ✅ effective within a second; the dev container is untouched                                          |
-| Sidecar stopped                                                                      | ✅ port 443 refused (fails closed)                                                                    |
-| Sidecar restarted                                                                    | ✅ port 443 refused until the tokens are delivered again, then works; the dev container keeps running |
-| Dev container (root) flushes the redirect rules                                      | ✅ refused, no `NET_ADMIN`                                                                            |
-| Dev container reaches an Envoy admin interface                                       | ✅ none exists                                                                                        |
-| Real token anywhere in the dev container's files or process environments             | ✅ none found                                                                                         |
-| Dev container skips the proxy (upstream IP, no SNI)                                  | ✅ passed through with no credential, upstream answers 401                                            |
+| Check                                                                                | Result                                                                                                       |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `curl` to the github.ibm.com API, placeholder as `token`, `Bearer` or Basic password | ✅ upstream receives the real token                                                                          |
+| `curl` to the API with no credentials                                                | ✅ passed through, no token added (401)                                                                      |
+| `curl` with a token that isn't the placeholder                                       | ✅ passed through unchanged (401)                                                                            |
+| `curl` with Artifactory's placeholder sent to github.ibm.com                         | ✅ passed through unchanged (401)                                                                            |
+| `curl` that sets the sidecar's internal marker header itself                         | ✅ marker removed, no token added (401)                                                                      |
+| `git clone` and `git push` over HTTPS (netrc with placeholders)                      | ✅ git asks without credentials, gets 401, retries with the placeholder                                      |
+| HTTP/2 between client and sidecar                                                    | ✅                                                                                                           |
+| Host that isn't intercepted (`other.example.com`)                                    | ✅ receives exactly what the client sent (the placeholder), certificate from the real CA                     |
+| DNS in the dev container                                                             | ✅ Docker's embedded DNS (`127.0.0.11`), through the holder's network                                        |
+| Rotation: new token delivered with `docker exec`                                     | ✅ effective within a second; the dev container is untouched                                                 |
+| Sidecar stopped                                                                      | ✅ port 443 refused (fails closed)                                                                           |
+| Sidecar restarted                                                                    | ✅ port 443 refused until the tokens are delivered again, then works; the dev container keeps running        |
+| Dev container (root) flushes the redirect rules                                      | ✅ refused, no `NET_ADMIN`                                                                                   |
+| Dev container reaches an Envoy admin interface                                       | ✅ none exists                                                                                               |
+| Real token anywhere in the dev container's files or process environments             | ✅ none found                                                                                                |
+| Dev container skips the proxy (upstream IP, no SNI)                                  | ✅ passed through with no credential, upstream answers 401                                                   |
+| A neighbour on the same Docker network connects to the holder's address, port 15001  | ✅ refused: Envoy listens on loopback only (on all interfaces it got `HTTP 200` with this workspace's token) |
 
 ### Clients (`run.sh`, `clients.sh`)
 
@@ -79,6 +80,31 @@ for a leaked key. It isn't intercepted, so each client sees it directly.
 
 With the constraint on the root only, Java accepted the rogue certificate.
 The others rejected it either way.
+
+### Devsy's own credential proxy (`devsy-proxy.sh`)
+
+The fork implements the sidecar as `devsy workspace up --credential-proxy` (see the
+[plan](../credential-sidecar-plan.md)). `devsy-proxy.sh` runs a development build of it
+against the same fakes, with nothing started by hand. Two workspaces: one from a local folder,
+one cloned into a volume from a test-only git host (`git.devsy.test`). The proxy configuration
+names a repository network (standing in for `electric-vapor-network`) and a host name ending in
+`ibm.com`; the local folder's `runArgs` and `appPort` set the namespace's options anyway. All
+33 checks pass:
+
+- Devsy starts the holder on the configured network with the configured host name, then the
+  proxy and the redirect. The dev container joins the holder: its host name is the
+  configured one, and names on the repository network resolve.
+- Devsy ignores `appPort` and the `runArgs` that set the namespace (`--network`,
+  `--hostname`, `-p`, `--dns`) with a warning; the dev container starts, and `--init` still
+  applies.
+- git and curl with placeholders get the real token; requests without one pass unchanged; no
+  real token anywhere in the workspace. A neighbour can't reach the proxy.
+- `credential sync` applies a rotated token. A proxy restarted outside Devsy reports
+  `waiting` until `sync`. Stop and start keep the same dev container. Delete removes holder
+  and proxy.
+- The volume clone goes through the workspace's proxy (the fake sees it come from the
+  holder's address, with the token swapped in). Before it, the host reads the repository
+  itself with its own git credentials, to find project secrets.
 
 ### Devsy (`devsy.sh`)
 
@@ -194,7 +220,9 @@ holder, sidecar and redirect started beforehand in place of Devsy:
   Name resolution in the dev container and in Envoy follows Docker's DNS, so
   changes on the host, such as a VPN's DNS servers, still apply. Docker
   rejects published ports and `--hostname` together with
-  `--network container:`, so those settings belong to the holder as well.
+  `--network container:`, so those settings belong to the holder as well. A
+  container that joins the holder takes over its host name (`hostname`,
+  `/etc/hostname`, `/etc/hosts`) and its `--add-host` entries (Docker 29.9).
 - **Tokens are delivered with `docker exec`, into a tmpfs.** The sidecar holds
   no token after a restart and keeps port 443 closed until Silicon Harbor
   delivers them again. So Silicon Harbor must deliver on every sidecar start,
@@ -204,6 +232,10 @@ holder, sidecar and redirect started beforehand in place of Devsy:
   asks the host, which would put host tokens back into the container.
   `SSH_INJECT_GITHUB_CREDENTIALS`, `SSH_INJECT_DOCKER_CREDENTIALS` and
   `GIT_SSH_SIGNATURE_FORWARDING` were off too.
+- **Listen on loopback only.** With Envoy on all interfaces, any container on the same
+  Docker network could connect to the holder's address and have this workspace's token
+  swapped in. The placeholder is public, so it offers no protection. On `127.0.0.1` the
+  redirect still works (it sends local traffic to loopback) and neighbours are refused.
 - **No admin interface.** Envoy's admin interface would listen inside the
   shared namespace, where the dev container can reach it.
 - **The client can't choose where the token goes.** Requests with an
@@ -257,6 +289,7 @@ cd docs/developer/spikes/credential-sidecar
 ./run.sh [workdir]                    # sidecar behaviour, git, curl, Node, pip
 ./clients.sh [workdir]                # Maven, Gradle, npm, conda, dnf, gh, jf
 ./devsy.sh <devsy binary> [workdir]   # a real devsy workspace up
+./devsy-proxy.sh <devsy binary> <dir with devsy-linux-amd64> [workdir]   # Devsy's --credential-proxy
 ```
 
 They need Docker, `openssl` and `python3`, and pull missing images.
@@ -280,6 +313,7 @@ networks and volumes. Pulled images stay, including Devsy's helper image
 | `set-secret.sh`                           | delivers a token the way Silicon Harbor would                                 |
 | `client/`                                 | the checks run inside each client container                                   |
 | `workspace/`                              | the Devsy workspace, with its `onSecretsChangedCommand`                       |
+| `devsy-proxy.sh`, `workspace-proxy/`      | Devsy's own credential proxy, end to end, and its workspace                   |
 | `upstream/server.py`, `upstream/start.sh` | fake github.ibm.com, Artifactory, `other.example.com` and `rogue.example.com` |
 | `make_packages.py`, `build-rpm.sh`        | the PyPI, Maven, npm, conda and RPM packages the fake Artifactory serves      |
 | `tools.Dockerfile`                        | the dev image plus `gh` and `jf`                                              |

@@ -1,0 +1,22 @@
+{
+  "name": "credential proxy (Devsy)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:5-26-trixie",
+  // The dev container shares the credential proxy's network namespace: Devsy
+  // ignores (with a warning) what belongs to it; the network and hostname
+  // come from the proxy configuration. --init still applies.
+  "runArgs": [
+    "--network=bridge",
+    "--hostname=ignored.example.com",
+    "-p",
+    "127.0.0.1:18080:80",
+    "--dns=192.0.2.1",
+    "--init"
+  ],
+  "appPort": [18081],
+  "remoteUser": "node",
+  "customizations": {
+    "devsy": {
+      "onSecretsChangedCommand": "bash .devcontainer/secrets-changed.sh"
+    }
+  }
+}

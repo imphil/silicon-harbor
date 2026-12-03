@@ -57,7 +57,7 @@ prepare() {
   # signs one intermediate that may only vouch for the intercepted hosts, then
   # its key is deleted. Java ignores name constraints on a trusted root but
   # enforces them on intermediates; every client enforces them there.
-  local permitted="permitted;DNS:github.ibm.com,permitted;DNS:eu.artifactory.swg-devops.com"
+  local permitted="permitted;DNS:github.ibm.com,permitted;DNS:eu.artifactory.swg-devops.com,permitted;DNS:git.devsy.test"
   ca "Silicon Harbor Spike CA" "$WORK/sh-ca" -addext "nameConstraints=critical,$permitted"
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=Silicon Harbor Spike Intermediate" \
     -keyout "$WORK/sh-int.key" -out "$WORK/sh-int.csr" 2>/dev/null
@@ -67,8 +67,8 @@ prepare() {
     "nameConstraints=critical,$permitted" "subjectKeyIdentifier=hash" "authorityKeyIdentifier=keyid")
   rm "$WORK/sh-int.csr" "$WORK/sh-ca.key"   # nothing can sign with the root any more
 
-  leaf upstream "$WORK/upstream/certs/ca" "DNS:github.ibm.com,DNS:eu.artifactory.swg-devops.com,DNS:other.example.com" "$WORK/upstream/certs/server"
-  leaf intercept "$WORK/sh-int" "DNS:github.ibm.com,DNS:eu.artifactory.swg-devops.com" "$WORK/envoy/certs/intercept"
+  leaf upstream "$WORK/upstream/certs/ca" "DNS:github.ibm.com,DNS:eu.artifactory.swg-devops.com,DNS:other.example.com,DNS:git.devsy.test" "$WORK/upstream/certs/server"
+  leaf intercept "$WORK/sh-int" "DNS:github.ibm.com,DNS:eu.artifactory.swg-devops.com,DNS:git.devsy.test" "$WORK/envoy/certs/intercept"
   # What a leaked intermediate key could try: a certificate for a host outside the constraints.
   leaf rogue "$WORK/sh-int" "DNS:rogue.example.com" "$WORK/upstream/certs/rogue"
   # Servers send the intermediate with their certificate.

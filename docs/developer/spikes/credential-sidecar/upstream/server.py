@@ -18,6 +18,8 @@ ACCEPT = "/srv/accept"
 GIT_ROOT = "/srv/git"
 FILES = "/spike/upstream/files"
 GITHUB = "github.ibm.com"
+# A second git host that exists only inside Docker (devsy-proxy.sh clones from it).
+GIT_TEST = "git.devsy.test"
 ARTIFACTORY = "eu.artifactory.swg-devops.com"
 OTHER = "other.example.com"
 
@@ -85,10 +87,11 @@ class Handler(BaseHTTPRequestHandler):
     def handle_any(self):
         host = (self.headers.get("Host") or "").split(":")[0]
         auth = self.headers.get("Authorization")
-        service = {GITHUB: "github", ARTIFACTORY: "artifactory"}.get(host)
+        service = {GITHUB: "github", GIT_TEST: "github", ARTIFACTORY: "artifactory"}.get(host)
         k = kind(auth, service)
         body = self.body()
-        print(f"{host} {self.command} {self.path.split('?')[0]} auth={k}", flush=True)
+        source = f" from={self.client_address[0]}" if os.environ.get("LOG_SOURCE") else ""
+        print(f"{host} {self.command} {self.path.split('?')[0]} auth={k}{source}", flush=True)
 
         if host == OTHER:
             return self.reply(200, json.dumps({"authorization": auth}), "application/json")
@@ -98,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, "unauthorized", extra=[("WWW-Authenticate", 'Basic realm="spike"')])
 
         path = self.path.split("?")[0]
-        if host == GITHUB:
+        if host in (GITHUB, GIT_TEST):
             scopes = [("X-OAuth-Scopes", "repo, read:org")]
             if path in ("/api/v3", "/api/v3/"):
                 return self.reply(200, "{}", "application/json", scopes)

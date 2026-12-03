@@ -1,5 +1,7 @@
 # Credential sidecar. No admin interface: it would listen inside the network
-# namespace the dev container shares.
+# namespace the dev container shares. The listener is on loopback only: the
+# redirect rule sends the namespace's own traffic there, and other containers
+# on the same Docker network can't reach it.
 #
 # Per intercepted host: swap.lua marks requests that carry the host's
 # placeholder; credential_injector is skipped unless the request is marked, and
@@ -13,7 +15,7 @@ static_resources:
     - name: outbound
       address:
         socket_address:
-          address: 0.0.0.0
+          address: 127.0.0.1
           port_value: 15001
       listener_filters:
         - name: envoy.filters.listener.original_dst

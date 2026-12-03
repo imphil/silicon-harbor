@@ -44,53 +44,68 @@ placeholders, CA, w3id, marker     ── --secret … (as today) ────�
 
 ### 1. Sidecar image (fork repository, released with Devsy)
 
-- One image for all three roles. Contents: a pinned Envoy, `iptables` (nft), `swap.lua`, and a small
+Released in v1.27.1-phw.11 (`pkg/credentialproxy/image` in the fork).
+
+- One image for all three roles. Contents: a pinned Envoy (1.39.6), `iptables` (nft), `swap.lua`, and an
   entrypoint with three modes:
   - `holder`: sleeps.
-  - `proxy`: waits until the configuration and every token named in it exist in its tmpfs, then runs Envoy.
+  - `proxy`: waits until Devsy has written its configuration into its tmpfs (a `ready` file comes last), then
+    runs Envoy.
   - `redirect`: applies the NAT rule if it isn't there yet.
-- No Envoy admin interface. Envoy runs as uid 101; the redirect rule exempts that uid and loopback.
-- Upstream verification uses the image's CA bundle plus any extra CAs in the configuration (in case IBM hosts
-  use an internal CA; see open questions).
-- Built for amd64 and arm64 by the fork's release workflow, next to the volume bootstrap image. Devsy pins it by
-  digest.
+- Envoy listens on `127.0.0.1` only, so other containers on the same Docker network can't use the workspace's
+  credentials. No admin interface. Envoy runs as uid 101; the redirect rule exempts that uid and loopback.
+- Upstream verification uses the image's CA bundle plus the configuration's `upstreamCAs`.
+- Tagged by the hash of its files, like the volume bootstrap image. The release workflow publishes it for amd64
+  and arm64 to `ghcr.io/<owner>/devsy-credential-proxy:<tag>`. Devsy pulls it for the engine's architecture, or
+  builds it locally when it isn't published.
 
 ### 2. Devsy: workspace credential proxy (phw.11)
 
-- **Input:** `devsy workspace up --credential-proxy <secret name>`. The named Devsy secret holds a JSON
-  configuration: for each host its name, placeholder, certificate and key, and the token names it uses. Optional
-  extra upstream CAs. A secret, because it contains private keys.
-- **Network:** when the option is set, Devsy:
-  - creates the holder (`devsy-<id>-net`) on the network from `runArgs` (`--network`, aliases);
-  - moves the options Docker refuses together with `--network container:` to the holder: `--hostname`, `-p`
-    and `appPort`, `--dns*`, `--add-host`, `--mac-address`, `--expose`;
-  - runs the dev container with `--network container:<holder>`.
+Released in v1.27.1-phw.11. End-to-end test:
+`docs/developer/spikes/credential-sidecar/devsy-proxy.sh`.
+
+- **Input:** `devsy workspace up --credential-proxy <secret name>`, Docker provider only. The secret holds a JSON
+  configuration: the CA root, and for each host its name, placeholder, certificate chain and key, and the name of
+  the secret with its `Authorization` value. Optional: `upstreamCAs`, `network` and `hostname`. A secret,
+  because it contains private keys. Silicon Harbor sets `network` to `electric-vapor-network` and a `hostname`
+  ending in `ibm.com`.
+- **Before the agent runs,** the CLI reads the configuration and credentials and starts:
+  - the holder (`devsy-<id>-holder`) on the configured network (`devsy-credential-proxy` if none; a user-defined
+    bridge, so Docker's embedded DNS), with the configured host name. Devsy creates the network if it's missing;
+  - the proxy (`devsy-<id>-proxy`), then writes the rendered Envoy configuration, certificates and credentials into
+    its tmpfs with `docker exec`;
+  - the redirect.
+
+  The agent gets only the holder's container ID, the CA and the placeholders (`CLIOptions.CredentialProxy`).
+- **Network and host name:** the dev container runs with `--network container:<holder>` and takes over the
+  holder's network, host name (`hostname`, `/etc/hostname`, `/etc/hosts`) and DNS settings. They come from the
+  proxy configuration, not from `runArgs`: the holder starts before `devcontainer.json` is read when Devsy clones
+  into a volume. Options of `devcontainer.json` that Docker refuses in that mode are ignored with a warning, so
+  dev containers written without the proxy in mind still start: `appPort`, and in `runArgs` `--network`,
+  `--network-alias`, `--hostname`, `-p`, `-P`, `--expose`, `--dns*`, `--add-host`, `--mac-address`, `--ip*`,
+  `--link*`. All other `runArgs` apply. Compose configurations are errors.
 - **Lifecycle:**
-  - `up` creates or starts holder, sidecar (`devsy-<id>-proxy`) and redirect in that order, writes the rendered
-    Envoy configuration and certificates into the sidecar, then the dev container.
-  - A changed configuration recreates only the sidecar.
-  - `stop` stops all three. `delete` removes all three.
-  - Labels identify them as the workspace's.
-- **Tokens:**
-  - The proxy configuration names, for each host, the Devsy secret that holds its header value. Silicon Harbor
-    keeps those secrets current (per workspace for Artifactory).
-  - Whenever Devsy starts the sidecar, it writes the current values into the sidecar's tmpfs itself (temporary
-    file, then rename). So the first tokens are there before the volume clone and the lifecycle hooks, and a
-    sidecar restarted by `up` never waits for Silicon Harbor.
-  - `devsy workspace credential sync <workspace>` writes them again into a running sidecar. Silicon Harbor calls
-    it after renewing a token. It fails clearly when the sidecar isn't running.
-- **Status:** workspace status reports the sidecar: running, waiting for tokens, or stopped. The sidecar logs
-  requests (host, method, path, status, and whether it swapped) without header values. Diagnostics include those
-  logs.
-- **Volume clone through the sidecar:** the bootstrap container that clones the source into the volume runs in
-  the holder's namespace, so holder, sidecar and redirect start before it. It trusts the root and gets the
-  github.ibm.com placeholder for its git credentials, instead of the host's credentials through the credentials
-  server (today's path: `cmd/internal/agentworkspace/up.go`). Devsy writes the tokens into the sidecar before
-  the clone starts.
-- **Platform:** holder, sidecar and redirect use the engine's native architecture.
-- **Tests:**
-  - Unit tests for the run-argument rewrite and the configuration rendering.
-  - The spike's `devsy.sh` as an end-to-end job in the fork's CI (Linux).
+  - `up` starts holder, proxy and redirect (creating what's missing), then the dev container.
+  - A changed `network` or `hostname` recreates the holder, the proxy and the dev container: a namespace's first
+    network and host name are fixed.
+  - Any other change to the configuration, or a new image, recreates only the proxy.
+  - Adding or removing the proxy, or a new holder, recreates the dev container (a label records the holder's ID).
+  - `stop` stops the proxy and the holder after the dev container; `delete` removes them.
+- **Tokens:** written by the CLI on every `up`. `devsy workspace credential sync <workspace> --credential-proxy
+  <secret>` writes them into the running proxy; Silicon Harbor calls it after a renewal. A proxy that restarted
+  outside Devsy waits for its configuration; `sync` writes everything again. Values travel on stdin, never on a
+  command line.
+- **Status:** `devsy workspace credential status <workspace>`: missing, stopped, waiting (running but without its
+  configuration) or running. The proxy logs host, method, path without query, status, and whether it swapped.
+- **Volume clone through the proxy:** the bootstrap container joins the holder's namespace, trusts the CA, and
+  gets a netrc with the placeholders. git reads netrc, the proxy swaps. This works whatever the user's credential
+  forwarding settings are.
+  - Before the clone, the host still reads the repository itself, with its own git credentials, to find project
+    secrets (`InspectRemote`). That is host-side, as today.
+- **Platform:** holder, proxy and redirect use the engine's architecture (`docker version`'s server
+  architecture); the dev container keeps its own platform.
+- **Tests:** unit tests (configuration, Envoy rendering, run-argument split, container lifecycle against a fake
+  Docker, driver run arguments); `devsy-proxy.sh` end to end, against real containers.
 
 ### 3. Silicon Harbor: CA, placeholders, configuration
 
