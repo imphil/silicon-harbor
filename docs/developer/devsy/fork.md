@@ -14,6 +14,7 @@ Silicon Harbor bundles the CLI of [imphil/devsy](https://github.com/imphil/devsy
 | phw.8  | File secrets written into a `/run/secrets` mount from `devcontainer.json`                                                                                                                |
 | phw.9  | Secret files replaced in one step (temporary file, then rename)                                                                                                                          |
 | phw.10 | `customizations.devsy.onSecretsChangedCommand`                                                                                                                                           |
+| phw.11 | Credential proxy (`--credential-proxy`, `workspace credential sync/status`): a per-workspace Envoy sidecar swaps placeholders for real credentials                                       |
 
 ## Making a release
 
