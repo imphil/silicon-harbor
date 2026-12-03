@@ -26,16 +26,22 @@ import {
 } from "./github"
 import { findIcrHelper, ICR_REGISTRY, type IcrGet, icrGet } from "./ibmcloud"
 import { ensureMarker, MARKER_SPEC } from "./managed"
-import type { SecretProvider } from "./provider"
+import type { Sidecars } from "./sidecar"
 
 /** Results older than this are checked again when the pane asks for them. */
 export const STALE_AFTER_MS = 10 * 60_000
 
-/** How often the Artifactory tokens are checked for renewal while the app runs. */
-export const RENEW_INTERVAL_MS = 60 * 60_000
+/**
+ * How often tokens are renewed and delivered to the sidecars while the app
+ * runs: a sidecar that restarted gets its tokens within this time.
+ */
+export const TICK_INTERVAL_MS = 60_000
 
-/** Delay of the first renewal check after start (the environment list loads first). */
-export const FIRST_RENEW_DELAY_MS = 30_000
+/** Delay of the first tick after start (the environment list loads first). */
+export const FIRST_TICK_DELAY_MS = 10_000
+
+/** How often secrets of environments deleted outside the app are cleaned up. */
+export const FORGET_INTERVAL_MS = 60 * 60_000
 
 export interface DeliveryResult {
   delivered: number
@@ -51,19 +57,34 @@ export interface SecretStore {
   deleteSecret(name: string): Promise<void>
 }
 
+/** What we need of EnvironmentService. */
+export interface EnvironmentAccess {
+  /** Running environments without an operation of their own. */
+  running(): string[]
+  /** Every environment, or undefined before the first list loaded. */
+  known(): Set<string> | undefined
+  /** A quiet `up` of each: new mounts, configuration and tokens. */
+  quietUp(ids: string[]): Promise<DeliveryResult>
+  /** Sidecar states changed: show them. */
+  sidecarsChanged(): void
+}
+
+/** What an `up` passes to Devsy for credentials. */
+export interface UpCredentials {
+  secrets: string[]
+  credentialProxy?: string
+}
+
 export interface CredentialServiceDeps {
   host: Host
   secrets: SecretStore
   signIn: GitHubSignIn
-  /** The Artifactory parent and container token and the marker (shared design). */
+  /** Artifactory's parent token and the environments' tokens. */
   tokens: ArtifactoryTokens
-  /**
-   * Every provider of secrets for environments, in mount order (the
-   * SILICON_HARBOR marker follows them). Defaults to just `tokens`.
-   */
-  providers?: SecretProvider[]
-  /** Writes renewed secret files into running environments (EnvironmentService.deliverSecrets). */
-  deliver?(): Promise<DeliveryResult>
+  /** The environments' credential sidecars. */
+  sidecars: Sidecars
+  /** Set once EnvironmentService exists. */
+  environments?(): EnvironmentAccess | undefined
   /** Our bin dir (docker-credential-icr may be there, see credential-helper.ts). */
   binDir: string
   onChange(status: CredentialsStatus): void
@@ -73,10 +94,10 @@ export interface CredentialServiceDeps {
 }
 
 /**
- * Settings › Credentials: the GitHub CLI sign-in, the Artifactory token and
- * the IBM Cloud login of docker-credential-icr, their status, and the
- * `--secret` flags that bring the token into environments. Values never
- * leave the main process except into Devsy.
+ * Settings › Credentials: the GitHub CLI sign-in, Artifactory and the IBM
+ * Cloud login of docker-credential-icr, their status; and the credential
+ * sidecars that bring the tokens to the environments. Values never leave
+ * the main process except into Devsy.
  */
 export class CredentialService {
   private github: GitHubCredential = {
@@ -98,10 +119,10 @@ export class CredentialService {
   /** When the last full check finished (ms), 0 before the first. */
   private lastCheck = 0
   private icr: IcrGet | undefined
-  /** The last automatic renewal's error, shown in the pane until one succeeds. */
-  private renewalError: string | undefined
-  /** Changed secrets not yet written into every running environment. */
-  private pendingDelivery = false
+  /** Environments whose quiet `up` is still due (busy or failed before). */
+  private pendingUp = new Set<string>()
+  private ticking: Promise<void> | null = null
+  private lastForget = 0
 
   constructor(private readonly deps: CredentialServiceDeps) {}
 
@@ -113,9 +134,13 @@ export class CredentialService {
     const pending = this.deps.signIn.pending
     const github: GitHubCredential = { ...this.github }
     if (this.deps.signIn.active) github.signIn = pending ? { ...pending } : {}
+    const renewalError = this.deps.sidecars.renewalError
     return {
       github,
-      artifactory: { ...this.artifactory },
+      artifactory: {
+        ...this.artifactory,
+        ...(renewalError ? { renewalError } : {}),
+      },
       ibmCloud: { ...this.ibmCloud },
     }
   }
@@ -157,8 +182,9 @@ export class CredentialService {
     if (this.deps.signIn.active) this.emit()
     else {
       void this.checkGitHub()
-      // A new sign-in (or a sign-out) changes the GitHub token secret.
-      void this.renewNow()
+      // A sign-in or sign-out changes the token the sidecars send, and
+      // whether the placeholder is mounted.
+      void this.deliverAll()
     }
   }
 
@@ -173,8 +199,8 @@ export class CredentialService {
 
   /**
    * Sets Artifactory up with an identity token (or only changes the w3id):
-   * creates Silicon Harbor's parent and container token and the files, then
-   * delivers them to running environments.
+   * creates Silicon Harbor's parent token, then new tokens for the running
+   * environments, delivered with the new mounts.
    */
   async saveArtifactory(
     req: SaveArtifactoryRequest,
@@ -197,73 +223,120 @@ export class CredentialService {
           "Paste the identity token you created on the Artifactory page.",
         )
       await this.deps.secrets.setSecret(SECRET.user, user)
-      await tokens.renew()
     }
-    this.renewalError = undefined
-    this.pendingDelivery = true
-    if (this.pendingDelivery) await this.deliver()
+    await this.deliverAll()
     await this.checkArtifactory()
     return this.current()
   }
 
-  /** Revokes Silicon Harbor's Artifactory tokens; management stays as it is. */
+  /** Revokes Silicon Harbor's Artifactory tokens; the sidecars get none. */
   async removeArtifactory(): Promise<CredentialsStatus> {
     await this.deps.tokens.remove()
     this.deps.log?.("credentials: Artifactory removed")
-    this.renewalError = undefined
-    this.pendingDelivery = true
-    if (this.pendingDelivery) await this.deliver()
+    await this.deliverAll()
     await this.checkArtifactory()
     return this.current()
   }
 
-  /** "Renew now": a new container token, delivered to running environments. */
-  async renewArtifactory(): Promise<CredentialsStatus> {
-    await this.renewNow(true)
-    await this.checkArtifactory()
-    return this.current()
-  }
-
-  /**
-   * Renews what is due and delivers changed files. Never throws: a failure
-   * is shown in the pane and tried again at the next check.
-   */
-  async renewNow(force = false): Promise<void> {
-    if (await this.refreshProviders(force)) this.pendingDelivery = true
-    if (this.pendingDelivery) await this.deliver()
-  }
-
-  private get providers(): SecretProvider[] {
-    return this.deps.providers ?? [this.deps.tokens]
-  }
-
-  /**
-   * Refreshes every provider; true when a mounted secret changed. A failing
-   * provider does not stop the others; Artifactory's failure is shown in the
-   * pane (`force` applies to it: "Renew now").
-   */
-  private async refreshProviders(force: boolean): Promise<boolean> {
-    let changed = false
-    for (const provider of this.providers) {
-      const artifactory = provider === this.deps.tokens
-      try {
-        if (await provider.refresh(artifactory ? { force } : {})) changed = true
-        if (artifactory) this.renewalError = undefined
-      } catch (error) {
-        const message = (error as Error).message
-        if (artifactory) this.renewalError = message
-        this.deps.log?.(
-          `credentials: ${provider.id} refresh failed: ${message}`,
-        )
-      }
+  /** The environment was deleted: revoke its tokens, forget its secrets. */
+  async environmentDeleted(id: string): Promise<void> {
+    try {
+      await this.deps.sidecars.forget(id)
+    } catch (error) {
+      this.deps.log?.(
+        `credentials: forgetting ${id} failed: ${(error as Error).message}`,
+      )
     }
-    return changed
   }
 
-  /** Renewal checks while the app runs: shortly after start, then every hour. */
+  /**
+   * One step of the schedule: the parent token, each running environment's
+   * token and sidecar, quiet `up`s still due, and once an hour the secrets
+   * of environments deleted elsewhere. Concurrent callers share one run.
+   */
+  tick(): Promise<void> {
+    this.ticking ??= this.runTick().finally(() => {
+      this.ticking = null
+    })
+    return this.ticking
+  }
+
+  private async runTick(): Promise<void> {
+    const envs = this.deps.environments?.()
+    if (!envs) return
+    try {
+      await this.deps.tokens.renewParent()
+    } catch (error) {
+      this.deps.sidecars.renewalError = (error as Error).message
+    }
+    const running = envs.running()
+    const { needsUp } = await this.deps.sidecars.tick(running)
+    for (const id of needsUp) this.pendingUp.add(id)
+    const due = [...this.pendingUp].filter((id) => running.includes(id))
+    this.pendingUp = new Set(due)
+    if (due.length > 0) await this.quietUp(envs, due)
+    envs.sidecarsChanged()
+    this.emit()
+    await this.forgetDeleted(envs)
+  }
+
+  /**
+   * After a change to the mounted secrets (sign-in, Artifactory set up or
+   * removed): a quiet `up` of every running environment that has a
+   * sidecar. Those without one would be re-created; they get it all at
+   * their next start.
+   */
+  private async deliverAll(): Promise<void> {
+    const envs = this.deps.environments?.()
+    if (!envs) return
+    try {
+      const ids = await this.deps.sidecars.withSidecar(envs.running())
+      for (const id of ids) this.pendingUp.add(id)
+      await this.tick()
+    } catch (error) {
+      this.deps.log?.(
+        `credentials: delivery failed: ${(error as Error).message}`,
+      )
+    }
+  }
+
+  private async quietUp(envs: EnvironmentAccess, ids: string[]): Promise<void> {
+    try {
+      const result = await envs.quietUp(ids)
+      if (result.busy === 0 && result.failed === 0) this.pendingUp.clear()
+      this.deps.log?.(
+        `credentials: delivered to ${result.delivered} environment(s)${result.busy ? `, ${result.busy} busy` : ""}${result.failed ? `, ${result.failed} failed` : ""}`,
+      )
+    } catch (error) {
+      this.deps.log?.(
+        `credentials: delivery failed: ${(error as Error).message}`,
+      )
+    }
+  }
+
+  private async forgetDeleted(envs: EnvironmentAccess): Promise<void> {
+    if (this.now() - this.lastForget < FORGET_INTERVAL_MS) return
+    const known = envs.known()
+    if (!known) return // the list never loaded: don't take that as "none"
+    this.lastForget = this.now()
+    try {
+      await this.deps.sidecars.forgetOthers(known)
+    } catch (error) {
+      this.deps.log?.(
+        `credentials: clean-up failed: ${(error as Error).message}`,
+      )
+    }
+  }
+
+  /** The schedule while the app runs: shortly after start, then every minute. */
   startSchedule(): () => void {
-    const first = setTimeout(() => void this.renewNow(), FIRST_RENEW_DELAY_MS)
-    const every = setInterval(() => void this.renewNow(), RENEW_INTERVAL_MS)
+    void this.deps.tokens
+      .forgetLegacyToken()
+      .catch((error: unknown) =>
+        this.deps.log?.(`credentials: ${(error as Error).message}`),
+      )
+    const first = setTimeout(() => void this.tick(), FIRST_TICK_DELAY_MS)
+    const every = setInterval(() => void this.tick(), TICK_INTERVAL_MS)
     first.unref?.()
     every.unref?.()
     return () => {
@@ -272,50 +345,32 @@ export class CredentialService {
     }
   }
 
-  /** The computer woke up: tokens may have come due while it slept. */
+  /** The computer woke up: tokens may have expired while it slept. */
   wake(): void {
-    void this.renewNow()
+    void this.tick()
   }
 
   /**
-   * `--secret` specs for `devsy workspace up`: every provider's secrets in
-   * /run/secrets (the Artifactory token, the w3id, gh's token, the marker
-   * last). Renews first if due (this `up` then delivers them). Never fails an
-   * `up`: without a readable store there are no flags.
+   * Credentials for `devsy workspace up` of the environment: its sidecar's
+   * configuration (`--credential-proxy`) and the mounted secrets (the CA,
+   * the placeholders, the w3id, the marker last). Throws when Devsy's
+   * secret store can't be used: starting without the sidecar would
+   * re-create the container.
    */
-  async upSecretFlags(): Promise<string[]> {
-    await this.refreshProviders(false)
+  async upCredentials(id: string): Promise<UpCredentials> {
+    let prepared: { secrets: string[]; credentialProxy: string }
     try {
+      prepared = await this.deps.sidecars.prepare(id)
       await ensureMarker(this.deps.secrets)
-      const specs: string[] = []
-      for (const provider of this.providers)
-        specs.push(...(await provider.secrets()))
-      specs.push(MARKER_SPEC) // last: the files are in place before it
-      return specs
     } catch (error) {
-      this.deps.log?.(
-        `credentials: secret store unavailable, starting without secrets: ${(error as Error).message}`,
+      throw new Error(
+        `Could not prepare the credentials: ${(error as Error).message}`,
       )
-      return []
     }
-  }
-
-  private async deliver(): Promise<void> {
-    if (!this.deps.deliver) {
-      this.pendingDelivery = false
-      return
-    }
-    try {
-      const result = await this.deps.deliver()
-      this.pendingDelivery = result.busy > 0 || result.failed > 0
-      this.deps.log?.(
-        `credentials: delivered to ${result.delivered} environment(s)${result.busy ? `, ${result.busy} busy` : ""}${result.failed ? `, ${result.failed} failed` : ""}`,
-      )
-    } catch (error) {
-      this.pendingDelivery = true
-      this.deps.log?.(
-        `credentials: delivery failed: ${(error as Error).message}`,
-      )
+    this.pendingUp.delete(id)
+    return {
+      secrets: [...prepared.secrets, MARKER_SPEC], // last: the files are in place before it
+      credentialProxy: prepared.credentialProxy,
     }
   }
 
@@ -352,7 +407,7 @@ export class CredentialService {
         ...base,
         state: "no-helper",
         detail:
-          "docker-credential-icr is not installed. Install it under This computer.",
+          "The IBM Cloud sign-in helper isn't installed. Install it under This computer.",
         checkedAt: this.stamp(),
       }
       this.emit()
@@ -375,7 +430,7 @@ export class CredentialService {
         this.ibmCloud = {
           ...base,
           state: "ok",
-          detail: who ? `Logged in as ${who}.` : "Logged in.",
+          detail: who ? `Signed in as ${who}.` : "Signed in.",
           account: {
             ...(result.email ? { email: result.email } : {}),
             ...(result.name ? { name: result.name } : {}),
@@ -388,7 +443,7 @@ export class CredentialService {
         this.ibmCloud = {
           ...base,
           state: "signed-out",
-          detail: "Not logged in: the login was cancelled.",
+          detail: "Not signed in: the sign-in was cancelled.",
           checkedAt: this.stamp(),
         }
         break
@@ -414,30 +469,28 @@ export class CredentialService {
       return {
         ...base,
         state: "unknown",
-        detail: `Could not read Devsy's secret store: ${(error as Error).message}`,
+        detail: `Could not read your sign-in from the password store: ${(error as Error).message}`,
       }
     }
-    const iso = (s?: number) =>
-      s === undefined ? undefined : new Date(s * 1000).toISOString()
-    const tokenExpiresAt = iso(tokenState.tokenExpiresAt)
-    const parentExpiresAt = iso(tokenState.parentExpiresAt)
+    const parentExpiresAt =
+      tokenState.parentExpiresAt === undefined
+        ? undefined
+        : new Date(tokenState.parentExpiresAt * 1000).toISOString()
     const known = {
       ...base,
       ...(tokenState.user ? { user: tokenState.user } : {}),
-      ...(tokenExpiresAt ? { tokenExpiresAt } : {}),
       ...(parentExpiresAt ? { parentExpiresAt } : {}),
-      ...(this.renewalError ? { renewalError: this.renewalError } : {}),
     }
     if (!tokenState.configured)
-      return { ...known, state: "missing", detail: "Not set up yet." }
+      return { ...known, state: "missing", detail: "Not signed in." }
     let token: string
     try {
-      token = await this.deps.secrets.getSecret(SECRET.token)
+      token = await this.deps.secrets.getSecret(SECRET.parent)
     } catch {
       return {
         ...known,
         state: "unknown",
-        detail: "The container token is missing. Renew now to create one.",
+        detail: "Could not read the sign-in from the password store.",
       }
     }
     const result = await checkArtifactoryToken(token, this.deps.fetch)
@@ -446,14 +499,15 @@ export class CredentialService {
         return {
           ...known,
           state: "ok",
-          detail:
-            "Artifactory accepts the token. Silicon Harbor renews it while it runs.",
+          detail: tokenState.user
+            ? `Signed in as ${tokenState.user}.`
+            : "Signed in.",
         }
       case "invalid":
         return {
           ...known,
           state: "invalid",
-          detail: `Artifactory rejects the container token (HTTP ${result.status}). Renew now, or set up again with a new identity token.`,
+          detail: `Artifactory no longer accepts the sign-in (HTTP ${result.status}). Sign in again with a new identity token.`,
         }
       case "unknown":
         return { ...known, state: "unknown", detail: result.detail }

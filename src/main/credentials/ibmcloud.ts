@@ -56,7 +56,7 @@ export function icrGet(host: Host, helper: string): IcrGet {
     if (timedOut)
       return {
         kind: "failed",
-        detail: "The IBM Cloud login was not finished within 10 minutes.",
+        detail: "The IBM Cloud sign-in was not finished within 10 minutes.",
       }
     if (code !== 0) {
       const reason = stderr

@@ -1,6 +1,8 @@
 # Plan: credential sidecar
 
-Status: plan, 2026-12-03. Basis: [the spike](spikes/credential-sidecar.md).
+Status: work packages 1–5 implemented, 2026-12-03 (Devsy fork phw.11 and phw.12; Silicon Harbor main). Open: the
+checks against the real services, Rancher Desktop, the base images. Basis: [the spike](spikes/credential-sidecar.md).
+How it works now: [](credentials.md).
 
 ## Goal
 
@@ -22,7 +24,7 @@ containers on Apple Silicon. Local Docker only; remote machines later.
 | Placeholders                      | Fixed constants that Silicon Harbor publishes, one per provider and the same for every user (for example `sh_placeholder_github_ibm_com`). Artifactory's is JWT-shaped, with the placeholder in the signature part (as nono does), so `jf` accepts it as a token. They aren't secret: with a sidecar per container, a placeholder is worthless outside its container. During the transition they are still delivered in `/run/secrets` under today's names, where the current base images build their tool configuration from them. Later, repositories can bake them into their images. |
 | CA                                | One per installation, created by Silicon Harbor, in two levels. The root signs one intermediate and its key is then deleted. The intermediate is name-constrained to the intercepted hosts and issues the sidecars' host certificates; its key never leaves the host. Containers trust the root, delivered as a Devsy secret. No key exists that could vouch for another host: curl, Python, Node, Go and Java all reject a certificate for another host from the intermediate. Java ignores constraints on a root, hence the intermediate.                                              |
 | Token delivery                    | Silicon Harbor keeps the real header values as Devsy secrets on the host (OS password store). Devsy writes them into the sidecar's tmpfs with `docker exec`: whenever it starts the sidecar, and on `devsy workspace credential sync` after a renewal. Tokens never touch a disk in the VM, a command line, or a file shared between host and VM.                                                                                                                                                                                                                                        |
-| Artifactory tokens                | Per workspace, minted from the parent token on the host. Lifetime is a setting, default 30 minutes, renewed at half-life. Old tokens aren't revoked early, so requests in flight don't need coordination. A workspace's tokens are revoked when it is deleted.                                                                                                                                                                                                                                                                                                                           |
+| Artifactory tokens                | Per workspace, minted from the parent token on the host. Lifetime 30 minutes, fixed, renewed at half-life. Old tokens aren't revoked early, so requests in flight don't need coordination. A workspace's tokens are revoked when it is deleted.                                                                                                                                                                                                                                                                                                                                          |
 | github.ibm.com token              | gh's token, the same for every workspace; GitHub can't issue short-lived tokens for it. Delivered when it changes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Platforms                         | Holder, sidecar and redirect run native to the Docker engine (`docker info`'s architecture, `--platform linux/<arch>`). The dev container keeps the platform its configuration asks for, so an x86 dev container runs under Rosetta next to an arm64 sidecar.                                                                                                                                                                                                                                                                                                                            |
 | When Silicon Harbor isn't running | A running sidecar keeps working until its Artifactory token expires (at most the lifetime). After a sidecar restart, port 443 stays closed until Silicon Harbor delivers tokens.                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -109,6 +111,23 @@ Released in v1.27.1-phw.11. End-to-end test:
 
 ### 3. Silicon Harbor: CA, placeholders, configuration
 
+Implemented (`src/main/credentials/`: `ca.ts`, `placeholders.ts`, `proxy-config.ts`, `sidecar.ts`). Where it
+differs from the plan below:
+
+- Certificates are built with `@peculiar/asn1-x509` and signed with Node's crypto. `@peculiar/x509` 3.x needs a
+  global reflect-metadata polyfill and a dependency-injection container.
+- The intermediate also excludes all IP addresses (a DNS-only constraint leaves them open).
+- One host certificate covers all intercepted hosts.
+- Every intercepted host is always in the configuration. A provider without a token gets its placeholder as header
+  value, so sign-in, sign-out and Artifactory setup are a `credential sync`, not a new sidecar.
+- The configuration also sets the network (`electric-vapor-network`) and the host name
+  (`<id>.silicon-harbor.ibm.com`). It is about 5 KB, over what Windows Credential Manager and the macOS Keychain take
+  per entry: Devsy's keyring backend now stores long values in chunks (phw.12).
+- `SILICON_HARBOR_CA` is always mounted; each placeholder while its provider has a token, as the tokens were
+  before.
+- An `up` fails when the secret store can't be used, instead of starting without credentials: without
+  `--credential-proxy`, Devsy would re-create the container without a sidecar.
+
 - `ca.ts`:
   - Creates the CA once, in two levels, all EC P-256.
     - Root: `basicConstraints` CA, `keyUsage` keyCertSign/cRLSign, the name constraints too.
@@ -144,6 +163,20 @@ Released in v1.27.1-phw.11. End-to-end test:
 
 ### 4. Silicon Harbor: tokens and delivery
 
+Implemented (`artifactory-tokens.ts`, `sidecar.ts`, `service.ts`, `environments.ts`). Where it differs:
+
+- Token descriptions are `silicon-harbor:<computerId>:ws:<id>`, so a workspace called `parent` can't collide.
+- Every minute the schedule asks each running environment's `credential status`: `missing` (started before the
+  sidecars) is left alone; a changed configuration or a stopped sidecar gets a quiet `up`; changed tokens or
+  `waiting` get `credential sync`.
+- Mount changes (sign-in or sign-out, Artifactory set up or removed, w3id) are delivered with a quiet `up` to the
+  running environments that have a sidecar.
+- Secrets of environments deleted outside Silicon Harbor are cleaned up hourly, once the environment list loaded.
+- The shared token of before the sidecars is forgotten, not revoked: environments started before keep it until
+  they restart or it expires.
+- Tests: unit tests with fake Artifactory, gh and Devsy; `sidecar-e2e.test.ts` (opt-in) runs the services against
+  a real Devsy and Docker with fake servers.
+
 - **Artifactory:** a token per workspace (`silicon-harbor:<computerId>:<workspace>`) from the parent token, with
   the configured lifetime. The parent token is renewed as today. On workspace delete, revoke that workspace's
   tokens. "Remove" revokes everything, as today.
@@ -161,11 +194,20 @@ Released in v1.27.1-phw.11. End-to-end test:
 
 ### 5. UI and documentation
 
+Implemented: `user/repositories.md` with the placeholders, tool snippets and
+`user/reference/secrets-changed.sh`, `user/credentials.md`, `developer/credentials.md`, `user/troubleshooting.md`.
+Open: electric-vapor's base images.
+
+Changed after review: the Credentials pane shows only the sign-ins and what to do about them, not how they reach
+environments (that is for maintainers, in `user/repositories.md`); no per-environment sidecar list; the token
+lifetime is fixed (30 minutes), not a setting; no "Renew now" (renewal is automatic). Artifactory's buttons are
+"Sign in again" (the token form) and "Sign out". An environment's page shows a notice only when its sign-ins need
+attention (could not be updated; started before the sidecars).
+
 - **Credentials pane:**
   - explains placeholders and the sidecar;
   - shows per-environment delivery status;
   - setting for the Artifactory token lifetime;
-  - "Renew now" renews all workspaces.
 - **Environment details:** "Credentials: sidecar running / waiting for tokens / stopped".
 - **Docs:**
   - `user/repositories.md`:
@@ -214,8 +256,6 @@ Steps 2 and 3 can run in parallel, one per developer. Step 3 needs phw.11 only f
 
 ## Open questions
 
-- Should Artifactory tokens still be issued per workspace when the lifetime is long (for example a user who
-  sets 7 days), or fall back to one shared token?
 - Port 80 isn't intercepted. Plain HTTP to these hosts goes out without credentials. Leave it?
 
 ## Out of scope

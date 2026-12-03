@@ -9,6 +9,7 @@ import type {
   Operation,
   OperationKind,
   Settings,
+  SidecarState,
 } from "../shared/api"
 import { checkRepoUrl } from "../shared/repo-url"
 import { type DevsyClient, DevsyError, type UpArgs } from "./devsy/client"
@@ -50,10 +51,17 @@ export interface EnvironmentServiceOptions {
    */
   cloneIntoVolume?: boolean
   /**
-   * `--secret` specs for every `up` (create, start, rebuild): the credentials
-   * from Settings › Credentials (credentials/service.ts).
+   * Credentials for every `up` of an environment (create, start, rebuild,
+   * quiet): `--secret` specs and its credential sidecar's configuration
+   * (credentials/service.ts).
    */
-  upSecrets?: () => Promise<string[]>
+  upCredentials?: (
+    id: string,
+  ) => Promise<{ secrets: string[]; credentialProxy?: string }>
+  /** The environment's credential sidecar, as last checked. */
+  sidecar?: (id: string) => SidecarState | undefined
+  /** An environment was deleted (its credentials can go). */
+  onDeleted?: (id: string) => void
   /** DEVSY_HOME, watched for changes made by other Devsy clients. */
   watchDir?: string
   listIntervalMs?: number
@@ -89,7 +97,7 @@ interface EnvRecord {
   /** Known to `workspace list`. */
   exists: boolean
   op?: RunningOp
-  /** A quiet `up` that only writes renewed secret files (deliverSecrets). */
+  /** A quiet `up` that only delivers credentials (quietUp). */
   delivering?: boolean
   /** Last failed or cancelled operation. */
   lastOp?: Operation
@@ -119,6 +127,7 @@ export class EnvironmentService {
   private emitQueued = false
   private statusFailures = new Map<string, { count: number; retryAt: number }>()
   private listInFlight?: Promise<void>
+  private listLoaded = false
   private stopped = false
 
   constructor(private readonly opts: EnvironmentServiceOptions) {}
@@ -193,6 +202,26 @@ export class EnvironmentService {
       )
   }
 
+  /** Running environments without an operation of their own. */
+  running(): string[] {
+    return [...this.records.values()]
+      .filter(
+        (r) =>
+          r.exists && !r.op && !r.delivering && this.stateOf(r) === "running",
+      )
+      .map((r) => r.id)
+  }
+
+  /** Every environment id, or undefined until the list has loaded once. */
+  known(): Set<string> | undefined {
+    return this.listLoaded ? new Set(this.records.keys()) : undefined
+  }
+
+  /** Credential sidecar states changed (credentials/service.ts). */
+  sidecarsChanged(): void {
+    this.emit()
+  }
+
   get(id: string): Environment | null {
     const r = this.records.get(id)
     return r ? this.view(r) : null
@@ -206,6 +235,7 @@ export class EnvironmentService {
     const operation = r.op
       ? { ...r.op.operation, steps: cloneSteps(r.op.progress) }
       : r.lastOp
+    const sidecar = r.exists ? this.opts.sidecar?.(r.id) : undefined
     return {
       id: r.id,
       name: r.name,
@@ -216,6 +246,7 @@ export class EnvironmentService {
       operation,
       createdAt: r.createdAt,
       lastUsedAt: r.lastUsedAt,
+      ...(sidecar ? { sidecar } : {}),
     }
   }
 
@@ -441,13 +472,19 @@ export class EnvironmentService {
   ): Promise<void> {
     try {
       await this.ensureProvider()
-      const secrets = (await this.opts.upSecrets?.()) ?? []
+      if (this.opts.sidecar?.(r.id)?.status === "missing")
+        this.log(
+          r.id,
+          "info",
+          "Adding the credential sidecar: Devsy re-creates the container once (the source is kept).",
+        )
+      const credentials = await this.opts.upCredentials?.(r.id)
       const task = await this.opts.client.submitUp({
         ...args,
-        // Every create/start hook runs before the IDE opens, with the
-        // credentials (docs/developer/credentials.md); deferred hooks would get none.
+        // Every create/start hook runs before the IDE opens, so the IDE
+        // finds a prepared environment.
         waitFor: "postStartCommand",
-        ...(secrets.length > 0 ? { secrets } : {}),
+        ...upCredentialArgs(credentials),
         ide: this.opts.ideOverride ?? r.ide,
         ideLaunch: this.opts.ideLaunch ?? "auto",
         sshConfigPath: this.opts.sshConfigPath,
@@ -464,19 +501,23 @@ export class EnvironmentService {
   }
 
   /**
-   * Writes renewed secret files (Settings › Credentials) into every running
-   * environment: a quiet `up` without IDE launch, not shown as an operation.
-   * Environments busy with an operation of their own are left for a later
-   * call; a stopped one gets the files at its next start.
+   * Delivers changed credentials (mounted secrets, the sidecar's
+   * configuration) to these running environments: a quiet `up` without IDE
+   * launch, not shown as an operation. Environments busy with an operation
+   * of their own are left for a later call; a stopped one gets everything at
+   * its next start.
    */
-  async deliverSecrets(): Promise<{
+  async quietUp(ids: string[]): Promise<{
     delivered: number
     busy: number
     failed: number
   }> {
-    const running = [...this.records.values()].filter(
-      (r) => r.exists && this.stateOf(r) === "running",
-    )
+    const running = ids
+      .map((id) => this.records.get(id))
+      .filter(
+        (r): r is EnvRecord =>
+          r?.exists === true && this.stateOf(r) === "running",
+      )
     const result = { delivered: 0, busy: 0, failed: 0 }
     for (const r of running) {
       if (r.op || r.delivering) {
@@ -485,7 +526,7 @@ export class EnvironmentService {
       }
       r.delivering = true
       try {
-        await this.quietUp(r)
+        await this.quietUpOne(r)
         result.delivered++
       } catch (error) {
         result.failed++
@@ -501,12 +542,12 @@ export class EnvironmentService {
     return result
   }
 
-  private async quietUp(r: EnvRecord): Promise<void> {
-    const secrets = (await this.opts.upSecrets?.()) ?? []
+  private async quietUpOne(r: EnvRecord): Promise<void> {
+    const credentials = await this.opts.upCredentials?.(r.id)
     const task = await this.opts.client.submitUp({
       source: r.id,
       waitFor: "postStartCommand",
-      ...(secrets.length > 0 ? { secrets } : {}),
+      ...upCredentialArgs(credentials),
       ide: this.opts.ideOverride ?? r.ide,
       ideLaunch: "skip",
       sshConfigPath: this.opts.sshConfigPath,
@@ -628,6 +669,7 @@ export class EnvironmentService {
         this.records.delete(r.id)
         this.opts.logs.remove(r.id)
         this.emit()
+        this.opts.onDeleted?.(r.id)
         return
       }
     } else {
@@ -672,9 +714,14 @@ export class EnvironmentService {
         await client.initProvider("docker")
       }
       await client.useProvider("docker")
-      // Forward the host's GitHub CLI sign-in into environments (gh there
-      // uses it; Git uses the credential helper forwarding, on by default).
-      await client.setContextOptions({ SSH_INJECT_GITHUB_CREDENTIALS: "true" })
+      // No forwarding of the host's credentials into environments: it would
+      // put real tokens back into them. The credential sidecars bring the
+      // tokens (docs/developer/credentials.md).
+      await client.setContextOptions({
+        SSH_INJECT_GIT_CREDENTIALS: "false",
+        SSH_INJECT_GITHUB_CREDENTIALS: "false",
+        SSH_INJECT_DOCKER_CREDENTIALS: "false",
+      })
     })().catch((error: unknown) => {
       this.providerReady = undefined
       throw error
@@ -774,6 +821,7 @@ export class EnvironmentService {
 
   private async doRefreshList(): Promise<void> {
     const entries = await this.opts.client.listWorkspaces()
+    this.listLoaded = true
     const seen = new Set<string>()
     const added: string[] = []
     for (const entry of entries) {
@@ -957,6 +1005,19 @@ const OP_DONE: Record<OperationKind, string> = {
   stop: "Environment stopped.",
   rebuild: "Environment rebuilt.",
   delete: "Environment deleted.",
+}
+
+function upCredentialArgs(
+  credentials: { secrets: string[]; credentialProxy?: string } | undefined,
+): Pick<UpArgs, "secrets" | "credentialProxy"> {
+  return {
+    ...(credentials && credentials.secrets.length > 0
+      ? { secrets: credentials.secrets }
+      : {}),
+    ...(credentials?.credentialProxy
+      ? { credentialProxy: credentials.credentialProxy }
+      : {}),
+  }
 }
 
 function levelOf(level: string | undefined): LogLine["level"] {

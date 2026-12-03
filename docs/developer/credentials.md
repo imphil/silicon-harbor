@@ -6,18 +6,103 @@ How Silicon Harbor gets, renews and delivers credentials. What users see and do 
 Settings › Credentials shows the sign-ins environments use and whether they work.
 Code: `src/main/credentials/` (main process), `CredentialsPane.svelte` (renderer).
 
+## Credential sidecars
+
+Environments hold placeholders, never tokens. Devsy (fork, phw.11) runs a credential sidecar per environment
+(`devsy workspace up --credential-proxy <secret>`): a holder container that owns the network namespace the dev
+container joins, an Envoy proxy that terminates TLS for github.ibm.com and both Artifactory hosts and swaps the
+placeholder in `Authorization` for the environment's real header, and a redirect rule for outbound TCP 443. Design
+and Devsy's side: [](credential-sidecar-plan.md); measurements: [](spikes/credential-sidecar.md).
+
+| Module            | Role                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `placeholders.ts` | The two published placeholders (constants; never change them).                                           |
+| `proxy-config.ts` | Intercepted hosts per provider, header format per provider, network, host name, Devsy's config format.   |
+| `ca.ts`           | The CA (root and name-constrained intermediate) and the sidecars' host certificate.                      |
+| `sidecar.ts`      | `Sidecars`: keeps CA, configurations and tokens in Devsy's store; delivers to running sidecars.          |
+| `service.ts`      | `CredentialService`: the schedule, `up` credentials, events (sign-in, setup, delete), status for the UI. |
+
+### CA
+
+`createCa` makes a root and an intermediate, EC P-256, ten years. Both carry critical `basicConstraints` (the
+intermediate with `pathlen:0`), `keyUsage` keyCertSign/cRLSign, and critical `nameConstraints`: DNS subtrees for
+the intercepted hosts permitted, all IPv4 and IPv6 addresses excluded. The root's key signs the intermediate and is
+then dropped. Java ignores constraints on a trust anchor but enforces them on the intermediate. The certificates
+are built with `@peculiar/asn1-x509` (ASN.1 structures) and signed with Node's crypto.
+
+`issueHostCertificate` makes one certificate for all intercepted hosts (90 days, sent with the intermediate). A
+new host certificate is issued when under 30 days are left or the CA changed; a new CA when the hosts change or
+under a year is left. Verified with OpenSSL (`-x509_strict`), Python 3.13 (`VERIFY_X509_STRICT`, and
+`cryptography`'s verifier), Node, Go and Java: all accept the host certificate and reject one the intermediate
+issued for another host.
+
+### Devsy secrets
+
+| Secret                       | Content                                                                         | Mounted as (`/run/secrets/…`) |
+| ---------------------------- | ------------------------------------------------------------------------------- | ----------------------------- |
+| `SH_PROXY_CA`                | JSON: root, intermediate, its key, hosts                                        | –                             |
+| `SH_PROXY_HOST`              | JSON: host certificate chain and key                                            | –                             |
+| `SH_CA`                      | the root                                                                        | `SILICON_HARBOR_CA`           |
+| `SH_PROXY_WS_<ID>`           | the environment's sidecar configuration (Devsy's format, includes the host key) | –                             |
+| `SH_GITHUB_AUTH`             | `Basic base64(<login>:<gh token>)`, or `Bearer <placeholder>` when signed out   | –                             |
+| `SH_ARTIFACTORY_WS_<ID>`     | `Bearer <environment's token>`, or `Bearer <placeholder>` when not set up       | –                             |
+| `SH_ARTIFACTORY_PARENT`      | the parent token                                                                | –                             |
+| `SH_PLACEHOLDER_GITHUB`      | the github.ibm.com placeholder (while signed in)                                | `GITHUB_IBM_COM_TOKEN`        |
+| `SH_PLACEHOLDER_ARTIFACTORY` | the Artifactory placeholder (while set up)                                      | `ARTIFACTORY_TOKEN`           |
+| `SH_IBM_USER`                | the w3id                                                                        | `IBM_USER`                    |
+| `SH_MANAGED`                 | `managed`; always mounted, last                                                 | `SILICON_HARBOR`              |
+
+`<ID>` is the workspace id in upper case with `_` for `-` (ids are `[0-9a-z-]`, so this is unambiguous).
+
+- Every intercepted host stays in the configuration, also without a token: the provider then gets its own
+  placeholder as header value, which the service rejects as it would the passed-through placeholder. So a sign-in,
+  sign-out or Artifactory setup only changes credential values (a `credential sync`), never the configuration.
+- The configuration names the network (`electric-vapor-network`) and the host name
+  (`<workspace id>.silicon-harbor.ibm.com`, shortened to Linux's 64 bytes), which Devsy gives the holder.
+- The proxy configuration is about 5 KB. Windows Credential Manager takes at most 2560 bytes per entry and macOS
+  about 2000 (go-keyring); Devsy's keyring backend stores longer values in chunks (fork, phw.12).
+- Values reach Devsy through `devsy secret set NAME --stdin`, never a command line. The keychain entry is not
+  separate per Devsy home, hence the `SH_` prefix.
+- Before the sidecars, `SH_ARTIFACTORY_TOKEN` (a 7-day token shared by all environments) and
+  `SH_GITHUB_IBM_COM_TOKEN` (gh's token) were mounted. Silicon Harbor deletes both secrets; the shared token is not
+  revoked, so environments started before keep working until it expires or they restart.
+
+### Delivery
+
+| When                                                                       | What                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every `up` (create, start, rebuild, quiet)                                 | `Sidecars.prepare`: CA and host certificate current, the environment's token renewed if due, its configuration stored; flags `--credential-proxy SH_PROXY_WS_<ID>` and the mounts. Devsy writes the tokens into the sidecar itself. |
+| Every minute (`tick`), 10 s after start, after wake-up                     | For each running environment: `credential status`; renew its token at half-life; configuration changed or sidecar stopped → quiet `up`; a token changed (by digest) or sidecar `waiting` → `credential sync`.                       |
+| Sign-in or sign-out, Artifactory set up, w3id changed, Artifactory removed | Mounts may change: a quiet `up` of every running environment that has a sidecar.                                                                                                                                                    |
+| Environment deleted                                                        | Its tokens revoked (by description), `SH_PROXY_WS_<ID>` and `SH_ARTIFACTORY_WS_<ID>` deleted.                                                                                                                                       |
+| Hourly, once the environment list has loaded                               | The same for environments deleted outside Silicon Harbor.                                                                                                                                                                           |
+
+- A quiet `up` has no IDE launch and is not shown as an operation. Environments busy with an operation are tried
+  again at the next tick.
+- Environments whose `credential status` is `missing` were started before the sidecars. They are left alone in the
+  background (a quiet `up` would re-create their container); their next start adds the sidecar, and the log says
+  so.
+- `upCredentials` throws when the secret store can't be used: an `up` without `--credential-proxy` would re-create
+  the container without a sidecar. An Artifactory outage doesn't fail an `up`: the sidecar keeps the stored token,
+  and the error shows in the pane.
+- Devsy's own forwarding is off (`SSH_INJECT_GIT_CREDENTIALS`, `SSH_INJECT_GITHUB_CREDENTIALS`,
+  `SSH_INJECT_DOCKER_CREDENTIALS` set to false on the Silicon Harbor context): it would put host tokens back into
+  environments.
+
 ## github.ibm.com
 
 The GitHub CLI (gh) on the host is the only GitHub sign-in, on every platform.
 
-| Where                               | How it gets the sign-in                                                                                                                                                                                                                                                                                 |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git on the host (clone during `up`) | `gh auth setup-git --hostname github.ibm.com` makes gh Git's credential helper for that host. Devsy's Git credential forwarding (context option `SSH_INJECT_GIT_CREDENTIALS`, on by default) runs the host's `git credential fill`, which gh answers.                                                   |
-| Git in the environment              | The same forwarding, while the IDE or a terminal is connected (`devsy workspace ssh` starts the credentials server).                                                                                                                                                                                    |
-| gh in the environment               | Devsy's GitHub CLI forwarding, context option `SSH_INJECT_GITHUB_CREDENTIALS=true`. Silicon Harbor sets it on its own Devsy home the first time it runs `up` (`EnvironmentService.ensureProvider`). The environment needs gh installed; Devsy wraps it. Works while the IDE or a terminal is connected. |
+| Where                               | How it gets the sign-in                                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Git on the host (clone during `up`) | `gh auth setup-git --hostname github.ibm.com` makes gh Git's credential helper for that host. With a volume clone the host still reads the repository (project secrets). |
+| The volume clone                    | Through the environment's sidecar: Devsy gives the clone container the CA and a netrc with the placeholders.                                                             |
+| Git, gh and other tools inside      | The sidecar: `SH_GITHUB_AUTH` is `Basic` with the login from gh's `hosts.yml` and `gh auth token`. Basic, because git takes only Basic; the REST API takes it too.       |
 
-The forwarded token reaches every host account gh knows (also a github.com login, if the user has one). Code in the
-environment can use it for the github.ibm.com API.
+GitHub can't issue short-lived tokens for an OAuth app, so every sidecar gets gh's token itself. It follows a new
+sign-in within a minute.
+
+
 
 ### Sign-in
 
@@ -36,96 +121,37 @@ with gh's message.
 
 ## Artifactory
 
-Design: "Credentials for dev containers: design" (team doc), tab "v1 implementation". v1 covers the shared mode on
-local containers; per-container tokens and remote environments come later.
-
 Artifactory has no sign-in flow Silicon Harbor can drive. The pane shows how to create an identity token on
-<https://eu.artifactory.swg-devops.com/>. Silicon Harbor uses it **once**, to create tokens of its own; the user can
-revoke it afterwards. Code: `artifactory-tokens.ts` (tokens), `service.ts` (schedule, delivery).
+<https://eu-blue.artifactory.swg-devops.com/>, which is reachable in every VPN configuration (only for that page;
+environments use eu and na). Silicon Harbor uses it **once**, to create tokens of its own; the user can
+revoke it afterwards. Code: `artifactory-tokens.ts`.
 
-### Two tokens
+### Tokens
 
-Both are access tokens created through the Access API on `na.artifactory.swg-devops.com`
+All are access tokens created through the Access API on `na.artifactory.swg-devops.com`
 (`POST /access/api/v1/tokens` with `{description, expires_in}`, the current token as bearer). eu and na accept the
 same token. Artifactory has no refresh tokens: a token is renewed by creating a new one with it.
 
-| Token     | Created from                     | Lifetime | Re-created                  | Description                          | Kept                                           |
-| --------- | -------------------------------- | -------- | --------------------------- | ------------------------------------ | ---------------------------------------------- |
-| Parent    | the identity token, later itself | 90 days  | when under 30 days are left | `silicon-harbor:<computerId>:parent` | `SH_ARTIFACTORY_PARENT`; never leaves the host |
-| Container | the parent                       | 7 days   | when under half is left     | `silicon-harbor:<computerId>:shared` | `SH_ARTIFACTORY_TOKEN`; in every environment   |
+| Token       | Created from                     | Lifetime   | Re-created                  | Description                           | Kept                                           |
+| ----------- | -------------------------------- | ---------- | --------------------------- | ------------------------------------- | ---------------------------------------------- |
+| Parent      | the identity token, later itself | 90 days    | when under 30 days are left | `silicon-harbor:<computerId>:parent`  | `SH_ARTIFACTORY_PARENT`; never leaves the host |
+| Environment | the parent                       | 30 minutes | when under half is left     | `silicon-harbor:<computerId>:ws:<id>` | `SH_ARTIFACTORY_WS_<ID>`; only its sidecar     |
 
 - `<computerId>` is 12 random hex digits in `<userData>/computer-id`, so two computers of one user never touch each
   other's tokens.
-- After a new parent, the old one is revoked (listed by description, `DELETE /access/api/v1/tokens/<id>`). An old
-  container token is **not** revoked: environments that have not received the new one keep working until it
-  expires on its own.
+- After a new parent, the old one is revoked. An old environment token is **not** revoked: requests in flight
+  finish with it, and it expires on its own. No coordination with the sidecar is needed.
+- Environment tokens are made only for running environments (and at each `up`): one every 15 minutes per running
+  environment with the default lifetime.
 - Expiry and id come from the token (a JWT: `exp`, `jti`).
-- **Remove** revokes all of this computer's tokens (container tokens first, then the parent) and deletes the
-  secrets.
-
-### When it renews
-
-`CredentialService.renewNow()`: 30 seconds after start, every hour, after the computer wakes up (`powerMonitor`
-"resume"), and before each `up`. Each run creates only what is due, so almost all runs make no request. Runs are
-serialized. A failure (offline, token rejected) is kept as `renewalError`, shown in the pane, and tried again at the
-next run; it never fails an `up`. "Renew now" forces a new container token.
-
-### Providers and secrets
-
-Silicon Harbor provides plain secrets; the repository builds the files its tools need (netrc, JFrog CLI config) in
-Devsy's `onSecretsChangedCommand` (fork, phw.10), which runs whenever a mounted value changed. Each provider
-(`SecretProvider` in `provider.ts`) keeps its Devsy secrets current with `refresh()` and lists them with
-`secrets()`.
-
-| Provider            | Devsy secret              | File in `/run/secrets` | Content                                                        |
-| ------------------- | ------------------------- | ---------------------- | -------------------------------------------------------------- |
-| `GitHubToken`       | `SH_GITHUB_IBM_COM_TOKEN` | `GITHUB_IBM_COM_TOKEN` | `gh auth token --hostname github.ibm.com`; deleted on sign-out |
-| `ArtifactoryTokens` | `SH_IBM_USER`             | `IBM_USER`             | w3id (defaults to the github.ibm.com account's email)          |
-|                     | `SH_ARTIFACTORY_TOKEN`    | `ARTIFACTORY_TOKEN`    | the container token                                            |
-| (core)              | `SH_MANAGED`              | `SILICON_HARBOR`       | `managed`; always mounted, last                                |
-
-The marker belongs to the core (`managed.ts`), not to a provider, and is always mounted, after every provider's
-secrets: Silicon Harbor always provides the credentials in environments.
-
-- A refresh stores a secret only when its value changed. A failing provider does not stop the others.
-- Every `up` gets `--secret <name>,type=mount,target=<file>` for the secrets that exist. Only names are passed; a
-  locked or unreadable store means no flags, never a failed `up`.
-- Storage: `devsy secret set NAME --stdin`; values never appear on a command line. Devsy's `auto` backend uses the
-  OS password store (Windows Credential Manager, macOS Keychain, Secret Service); without one, an age-encrypted file
-  in the Devsy home. The keychain entry is not separate per Devsy home, hence the `SH_` prefix.
-- Container scripts compare the marker with one word (`[ "$(cat /run/secrets/SILICON_HARBOR)" = managed ]`). No
-  expiry: the containers' own renewal is off while it says `managed`.
-
-### Delivery to running environments
-
-Devsy writes the files on `up` only. When a secret changes, `EnvironmentService.deliverSecrets()` runs a quiet `up`
-(no IDE launch, same `--wait-for` and secrets) for every environment in the "running" state. Environments busy with
-another operation are skipped and tried again at the next renewal run; stopped ones get the files at their next
-start. Devsy (fork, phw.9) replaces each file in one step (temp file and rename), so a reader never sees half a
-token. Verified 2026-11-20 on Linux with a volume clone and a local build of phw.9, with Devsy's tmpfs and with a
-`/run/secrets` volume from `devcontainer.json`: the second `up` replaced both files (new inodes) in the same
-container, without recreating it.
+- **Remove** revokes every token of this computer (environments', the old shared one, then the parent) and deletes
+  the secrets.
 
 ### Status check
 
-`GET` on a file in the electric-vapor RPM repository with the container token as bearer; 200 is valid, 401/403
-rejected. The pane also shows when the container and the parent token expire.
-
-### What the environment sees (verified 2026-11-20, Linux, `--clone-into-volume`, Devsy phw.6)
-
-- `/run/secrets` is a tmpfs (`mode=755`, `noexec`) owned by root; each file is `0600`, owned by the container user.
-- If `devcontainer.json` mounts its own volume at `/run/secrets` (electric-vapor's `electric-vapor-secrets`, shared
-  by its containers), Devsy writes the files into that volume instead (fork, phw.8 or later). They then persist there and every container with that volume sees a new value at
-  once. No recreation is needed. Verified 2026-11-20 on Linux with a volume clone.
-- The files exist before the lifecycle hooks run: a deferred `postCreateCommand` read both as the container user.
-- `mkdir -p /run/secrets` succeeds; new files cannot be created there (root-owned directory), existing ones can be
-  overwritten by the container user.
-- Every `up` rewrites the files (per Devsy's source, `pkg/devcontainer/setup/setup.go`); delivery to running
-  environments relies on that.
-- Devsy masks the values in hook output and setup history (`***`), including the w3id.
-- Without such a volume, Devsy recreates a container that was created without the tmpfs mount once when it starts
-  with secrets. Silicon Harbor always passes at least the marker, so its environments have the mount from the
-  start.
+`GET` on a file in the electric-vapor RPM repository with the parent token as bearer; 200 is valid, 401/403
+rejected. The pane shows only that, and a renewal error. Per environment, `Environment.sidecar` carries the sidecar's
+state; the environment's page shows a notice when it needs attention (an error, or started before the sidecars).
 
 ## IBM Cloud (icr.io)
 
@@ -147,23 +173,24 @@ when it has no valid one.
 | Page          | Checked                                                                                                                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | This computer | At app start, after each fix, on "Check again", when the page opens and the last check is over 10 minutes old, and every hour in the background (keeps the header's Ready / issue status current). |
-| Credentials   | When the pane opens and the last check is over 10 minutes old, on "Check again", after a sign-in, a saved token or "Renew now". Not in the background (Artifactory renewal is, see above).         |
+| Credentials   | When the pane opens and the last check is over 10 minutes old, on "Check again", after a sign-in or a saved token. The sidecars' states every minute (see Delivery).                               |
 
 Each entry shows "Checked … ago".
 
 ## Lifecycle hooks: what they can use
 
 Silicon Harbor runs every `up` with `--wait-for postStartCommand` (Devsy fork, v1.27.1-phw.7): `onCreateCommand`,
-`updateContentCommand`, `postCreateCommand` and `postStartCommand` run before `up` returns and the IDE opens, while
-the connection to this computer is open.
+`updateContentCommand`, `postCreateCommand` and `postStartCommand` run before `up` returns and the IDE opens. With
+the sidecars, credentials no longer depend on a connection to this computer: Git, gh and other tools reach
+github.ibm.com and Artifactory in every hook, `postAttachCommand` included, and in background jobs. The files in
+`/run/secrets` are written before the hooks run.
 
-| Credential                           | In those hooks                                                                                                                               | In `postAttachCommand`      |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| Artifactory files (`/run/secrets/…`) | Yes (written before the hooks run)                                                                                                           | Yes                         |
-| Git (HTTPS to github.ibm.com)        | Yes: Devsy keeps its credential helper configured until container setup ends                                                                 | No (runs in the background) |
-| gh                                   | Yes: `GH_ENTERPRISE_TOKEN` / `GH_TOKEN` from the host's gh accounts, `GH_HOST` for a single account; masked in output, never written to disk | No                          |
+### What the environment sees of /run/secrets (verified 2026-11-20, Linux, `--clone-into-volume`, Devsy phw.6)
 
-Verified 2026-11-20 on Linux with a volume clone and a local build of phw.7: the Git helper was configured during
-`postCreateCommand` and gone afterwards; gh got a token (`GH_HOST=github.com` here, the only account of this
-machine's gh); the Artifactory file was there. Hooks that a repository's `waitFor` puts later still run before `up`
-returns: `--wait-for` only raises it.
+- `/run/secrets` is a tmpfs (`mode=755`, `noexec`) owned by root; each file is `0600`, owned by the container user.
+- If `devcontainer.json` mounts its own volume at `/run/secrets` (electric-vapor's `electric-vapor-secrets`, shared
+  by its containers), Devsy writes the files into that volume instead (fork, phw.8 or later). All values are the
+  same for every environment of a computer, so sharing it keeps working.
+- Every `up` rewrites the files, each in one step (fork, phw.9); `onSecretsChangedCommand` (phw.10) runs when a value
+  changed.
+- Devsy masks the values in hook output and setup history (`***`), including the w3id.

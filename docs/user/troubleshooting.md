@@ -6,7 +6,7 @@ and what to do, with a button for the next step. The **Log** tab has the full ou
 | Message                                            | What to do                                                                                                                 |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | The container engine is not running                | Start Rancher Desktop (or Docker on Fedora), or use **Settings › This computer**, then retry.                              |
-| Your sign-in to IBM Container Registry has expired | Log in to IBM Cloud again (**Settings › Credentials**), then retry.                                                        |
+| Your sign-in to IBM Container Registry has expired | Sign in to IBM Cloud again (**Settings › Credentials**), then retry.                                                       |
 | The environment image could not be downloaded      | You have no access to the image named in the repository's `devcontainer.json`. Check your registry access, then retry.     |
 | The environment image does not exist               | The repository's environment definition names an image that cannot be found. Tell the repository's maintainers.            |
 | Could not sign in to the Git server                | Sign in to github.ibm.com again (**Settings › Credentials**) and check that you have access to the repository, then retry. |
@@ -18,16 +18,20 @@ and what to do, with a button for the next step. The **Log** tab has the full ou
 
 ## An environment was re-created
 
-Silicon Harbor starts every environment with credentials mounted at `/run/secrets`. If an
-environment's container was created without that mount, for example by another tool, Devsy
-re-creates the container once to add it. Changes outside the repository folder are lost then.
+Silicon Harbor sets up every environment's container so it can use your sign-ins. If a container
+was created without that (by another tool, or by an older Silicon Harbor), it is re-created once
+when the environment starts. Changes outside the repository folder are lost then.
 
 ## Credentials in an environment stopped working
 
-- **Artifactory:** start Silicon Harbor. It renews the token and passes it to running
-  environments. Check **Settings › Credentials** for a renewal error.
-- **github.ibm.com:** check that you are signed in (**Settings › Credentials**). Git and `gh` inside the
-  environment ask your computer each time, so they work again as soon as the sign-in does.
+- **Artifactory:** start Silicon Harbor; it works again within a minute. Check
+  **Settings › Credentials** for a renewal error, and the environment's page for a notice.
+- **github.ibm.com:** check that you are signed in (**Settings › Credentials**). Environments use
+  a new sign-in within a minute.
+- **The environment's page says "Stop and start this environment":** do so.
+- **Only one tool fails** (for example a certificate error, or it asks for a password): the
+  repository's setup doesn't prepare that tool yet. Tell the repository's maintainers; what they
+  need is in [](repositories.md).
 
 ## Asking for help
 

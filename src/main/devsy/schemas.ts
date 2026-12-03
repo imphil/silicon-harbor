@@ -195,3 +195,9 @@ export const SecretListSchema = z
   .array(SecretEntrySchema)
   .nullable()
   .transform((v) => v ?? [])
+
+/** `workspace credential status --result-format json` (fork, cmd/workspace/credential.go). */
+export const CredentialStatusSchema = z.object({
+  workspace: z.string().optional(),
+  status: z.enum(["missing", "stopped", "waiting", "running"]),
+})

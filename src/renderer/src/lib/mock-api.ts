@@ -275,7 +275,7 @@ function requirementsFor(
   ]
 }
 
-const ARTIFACTORY_URL = "https://eu.artifactory.swg-devops.com/"
+const ARTIFACTORY_URL = "https://eu-blue.artifactory.swg-devops.com/"
 
 const MOCK_GITHUB_OK: GitHubCredential = {
   host: "github.ibm.com",
@@ -288,22 +288,29 @@ const MOCK_GITHUB_OK: GitHubCredential = {
 const MOCK_IBM_CLOUD_OK: IbmCloudCredential = {
   registry: "icr.io",
   state: "ok",
-  detail: "Logged in as jane.doe@ibm.com.",
+  detail: "Signed in as jane.doe@ibm.com.",
   account: { email: "jane.doe@ibm.com", name: "Jane Doe" },
 }
 
 const DAY_MS = 24 * 60 * 60_000
 
-/** Silicon Harbor's own tokens as set up at `nowMs`: 7 and 90 days. */
+/** Silicon Harbor's parent token as set up at `nowMs`: 90 days. */
 function mockArtifactoryTokens(nowMs: number, age = 0) {
   return {
-    tokenExpiresAt: new Date(nowMs - age + 7 * DAY_MS).toISOString(),
     parentExpiresAt: new Date(nowMs - age + 90 * DAY_MS).toISOString(),
   }
 }
 
-const ARTIFACTORY_OK_DETAIL =
-  "Artifactory accepts the token. Silicon Harbor renews it while it runs."
+const artifactoryOk = (user: string) => `Signed in as ${user}.`
+
+/** A sidecar that got its tokens a few minutes ago, its token half-way. */
+function mockSidecar(nowMs: number) {
+  return {
+    status: "running" as const,
+    deliveredAt: new Date(nowMs - 3 * 60_000).toISOString(),
+    tokenExpiresAt: new Date(nowMs + 27 * 60_000).toISOString(),
+  }
+}
 
 function mockCredentials(
   scenario: MockScenario,
@@ -321,11 +328,11 @@ function mockCredentials(
         }
       : MOCK_GITHUB_OK,
     artifactory: fresh
-      ? { url: ARTIFACTORY_URL, state: "missing", detail: "Not set up yet." }
+      ? { url: ARTIFACTORY_URL, state: "missing", detail: "Not signed in." }
       : {
           url: ARTIFACTORY_URL,
           state: "ok",
-          detail: ARTIFACTORY_OK_DETAIL,
+          detail: artifactoryOk("jane.doe@ibm.com"),
           user: "jane.doe@ibm.com",
           ...mockArtifactoryTokens(nowMs, 2 * DAY_MS),
         },
@@ -333,7 +340,7 @@ function mockCredentials(
       ? {
           registry: "icr.io",
           state: "signed-out",
-          detail: "Not logged in yet.",
+          detail: "Not signed in.",
         }
       : MOCK_IBM_CLOUD_OK,
   }
@@ -507,6 +514,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
         operation: done("start", 2 * 3600_000),
         createdAt: iso(7 * 86400_000),
         lastUsedAt: iso(2 * 3600_000),
+        sidecar: mockSidecar(now()),
       },
       [
         "Starting environment core-rtl",
@@ -938,6 +946,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
       })
       if (credentials.ibmCloud.state !== "ok") void mockIbmCloudLogin()
       return setCredentials({
+        ...credentials,
         github: stamp(credentials.github),
         artifactory: stamp(credentials.artifactory),
         ibmCloud:
@@ -954,7 +963,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
         ibmCloud: {
           registry: "icr.io",
           state: "signed-out",
-          detail: "Not logged in: the login was cancelled.",
+          detail: "Not signed in: the sign-in was cancelled.",
           checkedAt: iso(),
         },
       })
@@ -1012,26 +1021,9 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
           ...artifactory,
           user,
           state: "ok",
-          detail: ARTIFACTORY_OK_DETAIL,
+          detail: artifactoryOk(user),
           checkedAt: iso(),
           ...(token ? mockArtifactoryTokens(now()) : {}),
-        },
-      })
-    },
-
-    async renewArtifactoryToken() {
-      await delay(800)
-      if (credentials.artifactory.state === "missing")
-        throw new Error("Artifactory is not set up.")
-      const { renewalError: _, ...artifactory } = credentials.artifactory
-      return setCredentials({
-        ...credentials,
-        artifactory: {
-          ...artifactory,
-          state: "ok",
-          detail: ARTIFACTORY_OK_DETAIL,
-          checkedAt: iso(),
-          tokenExpiresAt: new Date(now() + 7 * DAY_MS).toISOString(),
         },
       })
     },
@@ -1043,7 +1035,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
         artifactory: {
           url: ARTIFACTORY_URL,
           state: "missing",
-          detail: "Not set up yet.",
+          detail: "Not signed in.",
           checkedAt: iso(),
         },
       })

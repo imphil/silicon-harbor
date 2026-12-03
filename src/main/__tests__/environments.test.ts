@@ -266,14 +266,19 @@ describe("EnvironmentService", () => {
     expect(ups()[1]).toContain("--clone-into-volume")
   })
 
-  it("turns on GitHub CLI forwarding, passes the stored secrets and waits for the hooks", async () => {
+  it("turns Devsy's credential forwarding off, passes the environment's credentials and waits for the hooks", async () => {
     const script = baseScript()
       .set("workspace up", "i1-clone-fail-submit")
       .set("workspace task logs", "i2-clone-fail-logs")
+    const asked: string[] = []
     const { cli, service, env, until } = setup(script, {
-      upSecrets: async () => [
-        "SH_ARTIFACTORY_TOKEN,type=mount,target=ARTIFACTORY_TOKEN",
-      ],
+      upCredentials: async (id) => {
+        asked.push(id)
+        return {
+          secrets: ["SH_CA,type=mount,target=SILICON_HARBOR_CA"],
+          credentialProxy: `SH_PROXY_WS_${id.toUpperCase()}`,
+        }
+      },
     })
     const { id } = await service.create({ repoUrl: REPO })
     await until(() => env(id)?.state === "failed", "failed")
@@ -281,15 +286,61 @@ describe("EnvironmentService", () => {
       "context",
       "set",
       "-o",
-      "SSH_INJECT_GITHUB_CREDENTIALS=true",
+      "SSH_INJECT_GIT_CREDENTIALS=false",
+      "-o",
+      "SSH_INJECT_GITHUB_CREDENTIALS=false",
+      "-o",
+      "SSH_INJECT_DOCKER_CREDENTIALS=false",
     ])
+    expect(asked).toEqual([id])
     const up = cli.calls.find((c) => c[1] === "up") ?? []
-    const at = up.indexOf("--secret")
-    expect(up[at + 1]).toBe(
-      "SH_ARTIFACTORY_TOKEN,type=mount,target=ARTIFACTORY_TOKEN",
+    expect(up[up.indexOf("--secret") + 1]).toBe(
+      "SH_CA,type=mount,target=SILICON_HARBOR_CA",
     )
-    // All create/start hooks run while the credentials are reachable.
+    expect(up[up.indexOf("--credential-proxy") + 1]).toBe(
+      `SH_PROXY_WS_${id.toUpperCase()}`,
+    )
     expect(up[up.indexOf("--wait-for") + 1]).toBe("postStartCommand")
+  })
+
+  it("fails an up whose credentials can't be prepared, before Devsy runs", async () => {
+    const { cli, service, env, until } = setup(baseScript(), {
+      upCredentials: async () => {
+        throw new Error(
+          "Could not prepare the credentials: keyring unavailable",
+        )
+      },
+    })
+    const { id } = await service.create({ repoUrl: REPO })
+    await until(() => env(id)?.state === "failed", "failed")
+    expect(cli.calls.some((c) => c[1] === "up")).toBe(false)
+    expect(
+      service
+        .getLog(id)
+        .map((l) => l.text)
+        .join("\n"),
+    ).toContain("keyring unavailable")
+  })
+
+  it("shows the sidecar and tells about adding one", async () => {
+    const script = baseScript()
+      .set("workspace list", "d2-list-running")
+      .set("workspace status", "e2-status-running")
+      .set("workspace up", "a-up-submit")
+      .set("workspace task logs", "b-task-logs-follow")
+    const { service, env, until } = setup(script, {
+      sidecar: () => ({ status: "missing" }),
+    })
+    await service.start()
+    await until(() => env("try-python")?.state === "running", "listed")
+    expect(env("try-python")?.sidecar).toEqual({ status: "missing" })
+    expect(service.running()).toEqual(["try-python"])
+    expect(service.known()).toEqual(new Set(["try-python"]))
+    await service.openInIde("try-python")
+    await until(() => env("try-python")?.state === "running", "opened")
+    expect(service.getLog("try-python").map((l) => l.text)).toContain(
+      "Adding the credential sidecar: Devsy re-creates the container once (the source is kept).",
+    )
   })
 
   it("does not ask for a volume clone for an existing workspace", async () => {
@@ -317,17 +368,26 @@ describe("EnvironmentService", () => {
       .set("workspace up", "a-up-submit")
       .set("workspace task logs", "b-task-logs-follow")
     const { cli, service, env, until, snapshots } = setup(script, {
-      upSecrets: async () => ["SH_NETRC,type=mount,target=netrc"],
+      upCredentials: async () => ({
+        secrets: ["SH_CA,type=mount,target=SILICON_HARBOR_CA"],
+        credentialProxy: "SH_PROXY_WS_TRY_PYTHON",
+      }),
     })
     await service.start()
     await until(() => env("try-python")?.state === "running", "listed")
     const shownBefore = snapshots.length
-    const result = await service.deliverSecrets()
-    expect(result).toEqual({ delivered: 1, busy: 0, failed: 0 })
+    expect(await service.quietUp(["try-python", "unknown"])).toEqual({
+      delivered: 1,
+      busy: 0,
+      failed: 0,
+    })
     const up = cli.calls.find((c) => c[1] === "up") ?? []
     expect(up[up.indexOf("--ide-launch") + 1]).toBe("skip")
     expect(up[up.indexOf("--secret") + 1]).toBe(
-      "SH_NETRC,type=mount,target=netrc",
+      "SH_CA,type=mount,target=SILICON_HARBOR_CA",
+    )
+    expect(up[up.indexOf("--credential-proxy") + 1]).toBe(
+      "SH_PROXY_WS_TRY_PYTHON",
     )
     // Not an operation: the list never showed the environment busy.
     expect(
@@ -349,7 +409,7 @@ describe("EnvironmentService", () => {
     await until(() => env("try-python")?.state === "running", "listed")
     void service.rebuild("try-python")
     await until(() => env("try-python")?.state === "busy", "rebuilding")
-    expect(await service.deliverSecrets()).toEqual({
+    expect(await service.quietUp(["try-python"])).toEqual({
       delivered: 0,
       busy: 0,
       failed: 0,
@@ -410,7 +470,10 @@ describe("EnvironmentService", () => {
       .set("workspace status", "e2-status-running")
       .set("workspace stop", "f-stop")
       .set("workspace delete", "h-delete")
-    const { service, env, until } = setup(script)
+    const deleted: string[] = []
+    const { service, env, until } = setup(script, {
+      onDeleted: (id) => deleted.push(id),
+    })
     await service.refreshList()
     expect(env("try-python")?.state).toBe("running")
 
@@ -423,6 +486,8 @@ describe("EnvironmentService", () => {
       .set("workspace status", "e4-status-after-delete")
     await service.delete("try-python")
     await until(() => env("try-python") === null, "deleted")
+    // Its tokens and sidecar secrets can go.
+    expect(deleted).toEqual(["try-python"])
   })
 
   it("refuses a second operation while one runs", async () => {

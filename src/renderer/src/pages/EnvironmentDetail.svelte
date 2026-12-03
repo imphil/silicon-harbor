@@ -20,7 +20,7 @@ import OperationSteps from "../lib/components/OperationSteps.svelte"
 import StatusTag from "../lib/components/StatusTag.svelte"
 import { api } from "../lib/api"
 import { attempt, environments } from "../lib/stores"
-import { currentError, ideLabel, relativeTime } from "../lib/view"
+import { currentError, ideLabel, relativeTime, signInNotice } from "../lib/view"
 
 let { params = {} }: { params?: { id?: string } } = $props()
 
@@ -38,6 +38,9 @@ const showSteps = $derived(
       (op.kind === "create" && op.state === "running")),
 )
 const error = $derived(env ? currentError(env) : undefined)
+const signIns = $derived(
+  env?.state === "running" ? signInNotice(env.sidecar) : undefined,
+)
 const cancelled = $derived(op?.state === "cancelled" ? op.error : undefined)
 const heading = $derived.by(() => {
   if (!env) return id
@@ -187,6 +190,15 @@ function formatDate(iso: string | undefined): string {
             {#if showSteps && op}
               <OperationSteps operation={op} ide={env.ide} />
             {:else}
+              {#if signIns}
+                <InlineNotification
+                  kind={signIns.kind}
+                  lowContrast
+                  hideCloseButton
+                  title="Sign-ins"
+                  subtitle={signIns.text}
+                />
+              {/if}
               <StructuredList condensed>
                 <StructuredListBody>
                   <StructuredListRow>

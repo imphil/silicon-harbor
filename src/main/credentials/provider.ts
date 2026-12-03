@@ -1,24 +1,8 @@
 /**
- * Credential providers (design doc "Three layers"): each one keeps some Devsy
- * secrets current. Devsy mounts them into /run/secrets on every `up`, and the
- * repository's own onSecretsChangedCommand builds whatever files its tools
- * need from them. Providers know nothing about those files.
+ * Helpers for the Devsy secrets Silicon Harbor keeps: environments get some
+ * of them in /run/secrets (`--secret NAME,type=mount,target=FILE` on `up`),
+ * the credential sidecars others (credentials/sidecar.ts).
  */
-export interface SecretProvider {
-  /** For logs. */
-  readonly id: string
-  /**
-   * Renews what is due and updates the provider's Devsy secrets. Resolves
-   * true when a mounted value changed, so running environments need a
-   * delivery. `force` renews even what is not due yet.
-   */
-  refresh(opts?: { force?: boolean }): Promise<boolean>
-  /**
-   * `--secret NAME,type=mount,target=FILE` specs for `up`, for the secrets
-   * that exist. Only names: Devsy reads the values itself.
-   */
-  secrets(): Promise<string[]>
-}
 
 /** What a provider needs from Devsy's secret store (DevsyClient). */
 export interface ProviderStore {

@@ -14,20 +14,19 @@ import {
   ListItem,
   OrderedList,
   PasswordInput,
-  Tag,
   TextInput,
 } from "carbon-components-svelte"
 import { untrack } from "svelte"
 import { credentials } from "../stores"
-import { checkedAgo, clock } from "../stores/clock.svelte"
-import { expiresIn, relativeTime } from "../view"
+import { checkedAgo } from "../stores/clock.svelte"
+import { relativeTime } from "../view"
 import RequirementIcon from "./RequirementIcon.svelte"
 
 /** Settings › Credentials: what environments can sign in with, and its state. */
 
 // Each time the pane opens: the main process checks again when the last
 // check is over 10 minutes old (and asks docker-credential-icr, which may
-// open the IBM Cloud login).
+// open the IBM Cloud sign-in).
 $effect(() => {
   untrack(() => void credentials.init())
 })
@@ -53,24 +52,6 @@ function artifactoryIcon(a: ArtifactoryCredential): RequirementStatus["state"] {
   if (a.state === "ok") return "ok"
   return a.state === "missing" ? "missing" : "warn"
 }
-
-const stateLabel: Record<string, string> = {
-  ok: "Working",
-  "no-cli": "Not installed",
-  "no-helper": "Not installed",
-  "signed-out": "Not signed in",
-  missing: "No token",
-  invalid: "Rejected",
-  unknown: "Not checked",
-}
-const tagType = (state: string) =>
-  state === "ok"
-    ? "green"
-    : state === "unknown"
-      ? "gray"
-      : state === "invalid"
-        ? "red"
-        : "magenta"
 
 // Artifactory form ------------------------------------------------------
 
@@ -119,7 +100,7 @@ function cancelEdit(): void {
       kind="error"
       lowContrast
       hideCloseButton
-      title="Could not check the credentials."
+      title="Could not check your sign-ins."
       subtitle={credentials.loadError}
     />
   {/if}
@@ -132,23 +113,11 @@ function cancelEdit(): void {
         <header class="sh-cred-head">
           <RequirementIcon state={githubIcon(github)} />
           <h3 id="sh-cred-github">{github.host}</h3>
-          <Tag size="sm" type={tagType(github.state)}>{stateLabel[github.state] ?? github.state}</Tag>
         </header>
 
         <p>{github.detail}</p>
-        {#if github.scopes && github.scopes.length > 0}
-          <p class="sh-muted sh-small">
-            Access: {github.scopes.join(", ")}
-          </p>
-        {/if}
         <p class="sh-muted sh-small">
-          Signed in through the GitHub CLI on this computer. Environments use this sign-in
-          for Git and the GitHub CLI (gh): in their setup steps, and while your IDE or a
-          terminal is connected. They also find the token in
-          <span class="sh-mono">/run/secrets/GITHUB_IBM_COM_TOKEN</span> for tools that read a file.
-        </p>
-        <p class="sh-muted sh-small" data-testid="github-checked">
-          {checkedAgo(github.checkedAt, relativeTime)}
+          Your environments use this sign-in for Git, the GitHub CLI and other tools.
         </p>
 
         {#if signIn}
@@ -194,6 +163,9 @@ function cancelEdit(): void {
             {/if}
           </div>
         {/if}
+        <p class="sh-muted sh-small" data-testid="github-checked">
+          {checkedAgo(github.checkedAt, relativeTime)}
+        </p>
       </section>
     {/if}
 
@@ -201,66 +173,34 @@ function cancelEdit(): void {
       <section class="sh-cred" aria-labelledby="sh-cred-artifactory" data-testid="cred-artifactory">
         <header class="sh-cred-head">
           <RequirementIcon state={artifactoryIcon(artifactory)} />
-          <h3 id="sh-cred-artifactory">
-            Artifactory <span class="sh-mono sh-muted">{new URL(artifactory.url).host}</span>
-          </h3>
-          <Tag size="sm" type={tagType(artifactory.state)}>
-            {stateLabel[artifactory.state] ?? artifactory.state}
-          </Tag>
+          <h3 id="sh-cred-artifactory">Artifactory</h3>
         </header>
 
-        <p>
-          {artifactory.detail}
-          {#if artifactory.user}<span class="sh-muted">w3id: {artifactory.user}</span>{/if}
-        </p>
-        {#if artifactory.tokenExpiresAt}
-          <p class="sh-small" data-testid="artifactory-expiry">
-            The token in your environments {expiresIn(artifactory.tokenExpiresAt, clock.now)};
-            Silicon Harbor replaces it after half its lifetime.
-            {#if artifactory.parentExpiresAt}
-              <span class="sh-muted">
-                The token it renews with, kept on this computer only,
-                {expiresIn(artifactory.parentExpiresAt, clock.now)}.
-              </span>
-            {/if}
-          </p>
-        {/if}
+        <p>{artifactory.detail}</p>
         {#if artifactory.renewalError}
           <InlineNotification
             kind="warning"
             lowContrast
             hideCloseButton
-            title="Automatic renewal failed:"
-            subtitle={`${artifactory.renewalError} Silicon Harbor tries again every hour.`}
+            title="Artifactory may stop working in your environments:"
+            subtitle={`${artifactory.renewalError} Silicon Harbor keeps trying.`}
           />
         {/if}
-        <p class="sh-muted sh-small">
-          Environments find the token in <span class="sh-mono">/run/secrets/ARTIFACTORY_TOKEN</span>
-          and your w3id in <span class="sh-mono">IBM_USER</span>;
-          <span class="sh-mono">SILICON_HARBOR</span> tells the repository's scripts to leave
-          logins and renewal to Silicon Harbor. Silicon Harbor passes a renewed token to
-          running environments as soon as it has one.
-        </p>
-        <p class="sh-muted sh-small">{checkedAgo(artifactory.checkedAt, relativeTime)}</p>
 
         {#if showForm}
           <div class="sh-form">
-            <p>
-              Artifactory has no sign-in Silicon Harbor can open for you. Create an identity
-              token by hand once: Silicon Harbor uses it to create tokens of its own, which it
-              renews while it runs. You can revoke the identity token afterwards.
-            </p>
+            <p>Sign in once with an identity token from Artifactory:</p>
             <OrderedList>
               <ListItem>
                 Open <Link href={artifactory.url} target="_blank" rel="noreferrer">{new URL(artifactory.url).host}</Link>
-                and log in with your w3id.
+                and sign in with your w3id.
               </ListItem>
               <ListItem>
                 Click the icon with your initial at the top right, then choose <strong>Edit Profile</strong>.
               </ListItem>
               <ListItem>Click <strong>Generate an Identity Token</strong>.</ListItem>
               <ListItem>Enter <strong>Silicon Harbor</strong> as the description and click <strong>Next</strong>.</ListItem>
-              <ListItem>Copy the reference token that is shown and paste it below.</ListItem>
+              <ListItem>Copy the token that is shown and paste it below.</ListItem>
             </OrderedList>
             <TextInput
               labelText="w3id (your IBM email address)"
@@ -270,41 +210,36 @@ function cancelEdit(): void {
             />
             <PasswordInput
               labelText="Identity token"
-              placeholder={stored ? "Leave empty to keep the stored token" : "Paste the token"}
+              placeholder={stored ? "Leave empty to keep your sign-in" : "Paste the token"}
               bind:value={token}
               hidePasswordLabel="Hide token"
               showPasswordLabel="Show token"
             />
             <div class="sh-buttons">
               <Button kind="primary" size="small" disabled={!canSave} on:click={save}>
-                {credentials.saving ? "Checking…" : "Save and check"}
+                {credentials.saving ? "Signing in…" : "Sign in"}
               </Button>
               {#if editing}
                 <Button kind="ghost" size="small" on:click={cancelEdit}>Cancel</Button>
               {/if}
               {#if stored && !editing}
-                <Button kind="tertiary" size="small" disabled={credentials.renewing} on:click={() => credentials.renewArtifactory()}>
-                  {credentials.renewing ? "Renewing…" : "Renew now"}
-                </Button>
                 <Button kind="danger-ghost" size="small" on:click={() => credentials.removeArtifactory()}>
-                  Remove token
+                  Sign out
                 </Button>
               {/if}
             </div>
           </div>
         {:else}
           <div class="sh-buttons">
-            <Button kind="tertiary" size="small" disabled={credentials.renewing} on:click={() => credentials.renewArtifactory()}>
-              {credentials.renewing ? "Renewing…" : "Renew now"}
-            </Button>
             <Button kind="ghost" size="small" on:click={() => (editing = true)}>
-              Replace token
+              Sign in again
             </Button>
             <Button kind="danger-ghost" size="small" on:click={() => credentials.removeArtifactory()}>
-              Remove token
+              Sign out
             </Button>
           </div>
         {/if}
+        <p class="sh-muted sh-small">{checkedAgo(artifactory.checkedAt, relativeTime)}</p>
       </section>
     {/if}
 
@@ -312,26 +247,18 @@ function cancelEdit(): void {
       <section class="sh-cred" aria-labelledby="sh-cred-ibmcloud" data-testid="cred-ibmcloud">
         <header class="sh-cred-head">
           <RequirementIcon state={ibmCloudIcon(ibmCloud)} />
-          <h3 id="sh-cred-ibmcloud">
-            IBM Cloud <span class="sh-mono sh-muted">{ibmCloud.registry}</span>
-          </h3>
-          <Tag size="sm" type={tagType(ibmCloud.state)}>
-            {ibmCloud.state === "signed-out" ? "Not logged in" : (stateLabel[ibmCloud.state] ?? ibmCloud.state)}
-          </Tag>
+          <h3 id="sh-cred-ibmcloud">IBM Cloud</h3>
         </header>
 
         <p>{ibmCloud.detail}</p>
         <p class="sh-muted sh-small">
-          Docker downloads images from {ibmCloud.registry} with this login, through
-          docker-credential-icr. The helper keeps the login and renews it; when it no longer
-          can, it asks you to log in again in the browser. Silicon Harbor asks it here, so
-          that happens now and not in the middle of creating an environment.
+          Your environments use this sign-in to download their container images.
         </p>
 
         {#if ibmCloud.signingIn}
           <div class="sh-signin" data-testid="ibmcloud-sign-in">
-            <p>Log in to IBM Cloud in the browser window that opened.</p>
-            <InlineLoading description="Waiting for the IBM Cloud login…" />
+            <p>Sign in to IBM Cloud in the browser window that opened.</p>
+            <InlineLoading description="Waiting for the IBM Cloud sign-in…" />
             <div class="sh-buttons">
               <Button kind="ghost" size="small" on:click={() => credentials.cancelIbmCloudSignIn()}>
                 Cancel
@@ -347,7 +274,7 @@ function cancelEdit(): void {
         {:else if ibmCloud.state !== "ok"}
           <div class="sh-buttons">
             <Button kind="primary" size="small" on:click={() => credentials.check()}>
-              Log in
+              Sign in
             </Button>
           </div>
         {/if}
@@ -399,11 +326,6 @@ function cancelEdit(): void {
     font-weight: 600;
     flex: 1;
     min-width: 0;
-  }
-  .sh-cred-head h3 .sh-mono {
-    font-weight: 400;
-    font-size: 0.8125rem;
-    margin-left: 0.5rem;
   }
   .sh-signin,
   .sh-form {

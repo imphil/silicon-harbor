@@ -101,6 +101,29 @@ export interface Environment {
   createdAt?: string
   /** ISO 8601 */
   lastUsedAt?: string
+  /** The credential sidecar next to the environment, once checked. */
+  sidecar?: SidecarState
+}
+
+/**
+ * The credential sidecar of an environment: it swaps the placeholders the
+ * environment holds for its real tokens (`devsy workspace credential status`).
+ */
+export interface SidecarState {
+  status:
+    | "running"
+    /** Running without its tokens (restarted outside Silicon Harbor); delivered within a minute. */
+    | "waiting"
+    | "stopped"
+    /** Started before Silicon Harbor had sidecars; the next start adds one. */
+    | "missing"
+    | "unknown"
+  /** ISO 8601: tokens last written into the sidecar. */
+  deliveredAt?: string
+  /** ISO 8601: when the environment's Artifactory token expires. */
+  tokenExpiresAt?: string
+  /** The last delivery or renewal failed with this message. */
+  error?: string
 }
 
 export interface CreateEnvironmentRequest {
@@ -173,7 +196,7 @@ export interface GitHubAccount {
   email?: string
 }
 
-/** The GitHub CLI sign-in for github.ibm.com, forwarded into environments. */
+/** The GitHub CLI sign-in for github.ibm.com; its token goes to the sidecars. */
 export interface GitHubCredential {
   /** e.g. "github.ibm.com" */
   host: string
@@ -196,9 +219,9 @@ export interface GitHubCredential {
   checkedAt?: string
 }
 
-/** The Artifactory identity token, mounted into environments. */
+/** Artifactory: Silicon Harbor's parent token, and a token per environment for its sidecar. */
 export interface ArtifactoryCredential {
-  /** The Artifactory web page, e.g. "https://eu.artifactory.swg-devops.com/". */
+  /** The Artifactory page where the user creates an identity token. */
   url: string
   state:
     | "ok"
@@ -211,8 +234,6 @@ export interface ArtifactoryCredential {
   detail: string
   /** The w3id (IBM email address) the token belongs to. */
   user?: string
-  /** ISO 8601: when the container token (in /run/secrets) expires. */
-  tokenExpiresAt?: string
   /** ISO 8601: when the parent token (on this computer only) expires. */
   parentExpiresAt?: string
   /** The last automatic renewal failed with this message. */
@@ -316,8 +337,6 @@ export interface SiliconHarborApi {
   cancelIbmCloudSignIn(): Promise<void>
   /** Stores the w3id and token in Devsy's secret store and checks the token. */
   saveArtifactoryToken(req: SaveArtifactoryRequest): Promise<CredentialsStatus>
-  /** Re-creates the container token now and delivers it to running environments. */
-  renewArtifactoryToken(): Promise<CredentialsStatus>
   removeArtifactoryToken(): Promise<CredentialsStatus>
 
   getSettings(): Promise<Settings>
@@ -354,7 +373,6 @@ export const IpcChannel = {
   credIbmCloudCancel: "cred:ibmcloud-cancel",
   credArtifactorySave: "cred:artifactory-save",
   credArtifactoryRemove: "cred:artifactory-remove",
-  credArtifactoryRenew: "cred:artifactory-renew",
   settingsGet: "settings:get",
   settingsUpdate: "settings:update",
   // main → renderer events

@@ -5,22 +5,26 @@ import {
   ARTIFACTORY_CHECK_URL,
   checkArtifactoryToken,
 } from "../credentials/artifactory"
-import { SECRET } from "../credentials/artifactory-tokens"
 import {
   checkGitHubAccount,
   GitHubSignIn,
   parseApiResponse,
   parseSignInLine,
 } from "../credentials/github"
-import { GITHUB_SECRET, GitHubToken } from "../credentials/github-token"
 import {
   accountFromCredentials,
   ICR_REGISTRY,
   icrGet,
 } from "../credentials/ibmcloud"
+import {
+  ARTIFACTORY_PLACEHOLDER,
+  GITHUB_PLACEHOLDER,
+} from "../credentials/placeholders"
+import { type ProxyConfig, proxySecret } from "../credentials/proxy-config"
 import { CredentialService } from "../credentials/service"
 import { FakeArtifactory, FakeStore, tokensFor } from "./fake-artifactory"
 import { FakeHost, type FakeProcess, fail, ok } from "./fake-host"
+import { FakeEnvironments, sidecarWorld } from "./fake-sidecar"
 
 const GH = "/usr/bin/gh"
 const BIN_DIR = "/home/dev/.local/bin"
@@ -234,148 +238,257 @@ describe("Artifactory token check", () => {
 describe("credential service", () => {
   const USER = "dev@ibm.com"
   const DAY = 24 * 60 * 60
+  const BASIC = `Basic ${Buffer.from("dev:gho_x").toString("base64")}`
 
   function service() {
     const host = ghHost()
-    const art = new FakeArtifactory()
-    const store = new FakeStore()
-    const { tokens } = tokensFor(store, art)
-    const gh = { token: "gho_x" as string | undefined, fail: false }
-    const githubToken = new GitHubToken({
-      store,
-      token: async () => {
-        if (gh.fail) throw new Error("gh failed")
-        return gh.token
-      },
-    })
+    const world = sidecarWorld()
+    const envs = new FakeEnvironments()
     const changes: CredentialsStatus[] = []
     const signIn = new GitHubSignIn({ host, onChange: () => {} })
-    const deliveries: string[] = []
-    let busy = 0
-    const clock = { now: Date.parse("2026-11-20T12:00:00Z") }
     const creds = new CredentialService({
       host,
-      secrets: store,
+      secrets: world.store,
       signIn,
-      tokens,
-      providers: [githubToken, tokens],
-      deliver: async () => {
-        deliveries.push("deliver")
-        const result = { delivered: busy ? 0 : 1, busy, failed: 0 }
-        busy = 0
-        return result
-      },
+      tokens: world.tokens,
+      sidecars: world.sidecars,
+      environments: () => envs,
       binDir: BIN_DIR,
-      fetch: art.fetch as typeof fetch,
+      fetch: world.art.fetch as typeof fetch,
       onChange: (s) => changes.push(s),
-      now: () => clock.now,
+      now: () => world.art.clock.s * 1000,
     })
-    return {
-      host,
-      art,
-      store,
-      gh,
-      creds,
-      changes,
-      deliveries,
-      clock,
-      busyOnce: () => {
-        busy = 1
-      },
+    envs.onUp = async (id) => {
+      await creds.upCredentials(id)
     }
+    return { host, creds, changes, envs, ...world }
+  }
+
+  function config(store: FakeStore, id: string): ProxyConfig {
+    return JSON.parse(store.values.get(proxySecret(id)) ?? "{}") as ProxyConfig
   }
 
   it("shows the GitHub account and that Artifactory is not set up", async () => {
     const { creds } = service()
     const status = await creds.get()
-    expect(status.github).toEqual({
-      checkedAt: "2026-11-20T12:00:00.000Z",
+    expect(status.github).toMatchObject({
       host: "github.ibm.com",
       state: "ok",
       detail: "Signed in as dev (Dev Eloper).",
       account: { login: "dev", name: "Dev Eloper", email: "dev@ibm.com" },
       scopes: ["gist", "read:org", "repo"],
     })
-    expect(status.artifactory).toEqual({
-      url: "https://eu.artifactory.swg-devops.com/",
+    expect(status.artifactory).toMatchObject({
+      url: "https://eu-blue.artifactory.swg-devops.com/",
       state: "missing",
-      detail: "Not set up yet.",
-      checkedAt: "2026-11-20T12:00:00.000Z",
+      detail: "Not signed in.",
     })
   })
 
-  it("sets up with an identity token, delivers the secrets and shows both expiries", async () => {
-    const { creds, art, deliveries } = service()
+  it("gives an up the sidecar's configuration, the CA, the placeholders and the marker last", async () => {
+    const { creds, store } = service()
+    expect(await creds.upCredentials("my-ws")).toEqual({
+      secrets: [
+        "SH_CA,type=mount,target=SILICON_HARBOR_CA",
+        "SH_PLACEHOLDER_GITHUB,type=mount,target=GITHUB_IBM_COM_TOKEN",
+        "SH_MANAGED,type=mount,target=SILICON_HARBOR",
+      ],
+      credentialProxy: "SH_PROXY_WS_MY_WS",
+    })
+    expect(store.values.get("SH_PLACEHOLDER_GITHUB")).toBe(GITHUB_PLACEHOLDER)
+    expect(store.values.get("SH_CA")).toContain("BEGIN CERTIFICATE")
+    const cfg = config(store, "my-ws")
+    expect(cfg.network).toBe("electric-vapor-network")
+    expect(cfg.hostname).toBe("my-ws.silicon-harbor.ibm.com")
+    expect(cfg.ca).toBe(store.values.get("SH_CA"))
+    expect(cfg.hosts.map((h) => [h.name, h.credential])).toEqual([
+      ["github.ibm.com", "SH_GITHUB_AUTH"],
+      ["eu.artifactory.swg-devops.com", "SH_ARTIFACTORY_WS_MY_WS"],
+      ["na.artifactory.swg-devops.com", "SH_ARTIFACTORY_WS_MY_WS"],
+    ])
+    expect(cfg.hosts[1]?.placeholder).toBe(ARTIFACTORY_PLACEHOLDER)
+    // gh's token as Basic with the login; Artifactory not set up: its placeholder.
+    expect(store.values.get("SH_GITHUB_AUTH")).toBe(BASIC)
+    expect(store.values.get("SH_ARTIFACTORY_WS_MY_WS")).toBe(
+      `Bearer ${ARTIFACTORY_PLACEHOLDER}`,
+    )
+    // No real token is mounted.
+    expect(store.values.has("SH_GITHUB_IBM_COM_TOKEN")).toBe(false)
+  })
+
+  it("sets Artifactory up and delivers to running environments with a sidecar", async () => {
+    const { creds, art, store, envs, control } = service()
+    envs.runningIds = ["ws-a", "old"]
+    control.statuses.set("old", "missing") // started before the sidecar
     const status = await creds.saveArtifactory({
       user: ` ${USER} `,
       token: ` ${art.identity}\n`,
     })
     expect(status.artifactory).toMatchObject({
       state: "ok",
+      detail: `Signed in as ${USER}.`,
       user: USER,
-      detail:
-        "Artifactory accepts the token. Silicon Harbor renews it while it runs.",
-      tokenExpiresAt: new Date((art.clock.s + 7 * DAY) * 1000).toISOString(),
       parentExpiresAt: new Date((art.clock.s + 90 * DAY) * 1000).toISOString(),
     })
-    expect(deliveries).toHaveLength(1)
-    // Every provider's secrets, plain values; the marker last.
-    expect(await creds.upSecretFlags()).toEqual([
-      "SH_GITHUB_IBM_COM_TOKEN,type=mount,target=GITHUB_IBM_COM_TOKEN",
+    expect(envs.ups).toEqual(["ws-a"]) // not "old": it would be re-created
+    expect(store.values.get("SH_ARTIFACTORY_WS_WS_A")).toMatch(/^Bearer ey/)
+    expect((await creds.upCredentials("ws-a")).secrets).toEqual([
+      "SH_CA,type=mount,target=SILICON_HARBOR_CA",
+      "SH_PLACEHOLDER_GITHUB,type=mount,target=GITHUB_IBM_COM_TOKEN",
+      "SH_PLACEHOLDER_ARTIFACTORY,type=mount,target=ARTIFACTORY_TOKEN",
       "SH_IBM_USER,type=mount,target=IBM_USER",
-      "SH_ARTIFACTORY_TOKEN,type=mount,target=ARTIFACTORY_TOKEN",
       "SH_MANAGED,type=mount,target=SILICON_HARBOR",
     ])
+    expect(store.values.get("SH_PLACEHOLDER_ARTIFACTORY")).toBe(
+      ARTIFACTORY_PLACEHOLDER,
+    )
   })
 
-  it("changes only the w3id and delivers it", async () => {
-    const { creds, art, store, deliveries } = service()
+  it("renews each environment's token at half-life and syncs it, nothing more", async () => {
+    const { creds, art, envs, control, store, sidecars } = service()
     await creds.saveArtifactory({ user: USER, token: art.identity })
-    const posts = art.calls.filter((c) => c.startsWith("POST")).length
-    await creds.saveArtifactory({ user: "other@ibm.com", token: "" })
-    expect(art.calls.filter((c) => c.startsWith("POST"))).toHaveLength(posts)
-    expect(store.values.get(SECRET.user)).toBe("other@ibm.com")
-    expect(deliveries).toHaveLength(2)
-  })
-
-  it("always mounts every provider's secrets and the marker, the marker last", async () => {
-    const { creds, store } = service()
-    expect(await creds.upSecretFlags()).toEqual([
-      "SH_GITHUB_IBM_COM_TOKEN,type=mount,target=GITHUB_IBM_COM_TOKEN",
-      "SH_MANAGED,type=mount,target=SILICON_HARBOR",
+    envs.runningIds = ["ws-a", "ws-b"]
+    await creds.upCredentials("ws-a")
+    await creds.upCredentials("ws-b")
+    control.syncs.length = 0
+    await creds.tick()
+    expect(control.syncs).toEqual([]) // just started: they have their tokens
+    const before = store.values.get("SH_ARTIFACTORY_WS_WS_A")
+    art.clock.s += 16 * 60
+    await creds.tick()
+    expect(store.values.get("SH_ARTIFACTORY_WS_WS_A")).not.toBe(before)
+    expect(control.syncs).toEqual([
+      "ws-a SH_PROXY_WS_WS_A",
+      "ws-b SH_PROXY_WS_WS_B",
     ])
-    expect(store.values.get("SH_MANAGED")).toBe("managed")
+    expect(envs.ups).toEqual([])
+    expect(sidecars.state("ws-a")).toMatchObject({
+      status: "running",
+      tokenExpiresAt: new Date((art.clock.s + 30 * 60) * 1000).toISOString(),
+    })
   })
 
-  it("keeps gh's token current for environments", async () => {
-    const { creds, store, gh, deliveries } = service()
-    await creds.renewNow()
-    expect(store.values.get(GITHUB_SECRET.name)).toBe("gho_x")
-    expect(deliveries).toHaveLength(1)
-    await creds.renewNow()
-    expect(deliveries).toHaveLength(1) // unchanged: nothing to deliver
+  it("gives a sidecar that restarted its tokens again", async () => {
+    const { creds, envs, control, sidecars } = service()
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
+    control.statuses.set("ws", "waiting")
+    await creds.tick()
+    expect(control.syncs).toEqual(["ws SH_PROXY_WS_WS"])
+    expect(sidecars.state("ws")?.status).toBe("running")
+  })
+
+  it("syncs gh's new token, and its placeholder after a sign-out", async () => {
+    const { creds, envs, control, gh, store } = service()
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
     gh.token = "gho_new"
-    await creds.renewNow()
-    expect(store.values.get(GITHUB_SECRET.name)).toBe("gho_new")
-    expect(deliveries).toHaveLength(2)
-    gh.token = undefined // signed out
-    await creds.renewNow()
-    expect(store.values.has(GITHUB_SECRET.name)).toBe(false)
-    expect(deliveries).toHaveLength(3)
-    expect(await creds.upSecretFlags()).toEqual([
-      "SH_MANAGED,type=mount,target=SILICON_HARBOR",
-    ])
+    await creds.tick()
+    expect(store.values.get("SH_GITHUB_AUTH")).toBe(
+      `Basic ${Buffer.from("dev:gho_new").toString("base64")}`,
+    )
+    expect(control.syncs).toHaveLength(1)
+    gh.token = undefined
+    await creds.tick()
+    expect(store.values.get("SH_GITHUB_AUTH")).toBe(
+      `Bearer ${GITHUB_PLACEHOLDER}`,
+    )
+    expect(control.syncs).toHaveLength(2)
+    expect(envs.ups).toEqual([])
   })
 
-  it("renews Artifactory even when gh fails", async () => {
-    const { creds, art, gh } = service()
+  it("needs a quiet up when a configuration changes, e.g. a new host certificate", async () => {
+    const { creds, art, envs, control } = service()
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
+    art.clock.s += 61 * DAY // the 90-day host certificate is renewed at 30 days left
+    await creds.tick()
+    expect(envs.ups).toEqual(["ws"])
+    expect(control.syncs).toEqual([])
+  })
+
+  it("retries a quiet up while the environment is busy", async () => {
+    const { creds, envs } = service()
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
+    envs.busyOnce.add("ws")
+    await creds.signInChanged()
+    await vi.waitFor(() => expect(envs.busyOnce.size).toBe(0))
+    expect(envs.ups).toEqual([])
+    await creds.tick()
+    expect(envs.ups).toEqual(["ws"])
+    await creds.tick()
+    expect(envs.ups).toEqual(["ws"])
+  })
+
+  it("leaves environments started before the sidecar alone", async () => {
+    const { creds, envs, control, store, sidecars } = service()
+    envs.runningIds = ["old"]
+    control.statuses.set("old", "missing")
+    await creds.tick()
+    expect(control.syncs).toEqual([])
+    expect(envs.ups).toEqual([])
+    expect(store.values.has(proxySecret("old"))).toBe(false)
+    expect(sidecars.state("old")?.status).toBe("missing")
+  })
+
+  it("shows a failed renewal, keeps the sidecar's token, and clears it once one succeeds", async () => {
+    const { creds, art, envs, store, control } = service()
     await creds.saveArtifactory({ user: USER, token: art.identity })
-    gh.fail = true
-    art.clock.s += 4 * DAY
-    art.calls.length = 0
-    await creds.renewNow()
-    expect(art.calls.filter((c) => c.startsWith("POST"))).toHaveLength(1)
-    expect((await creds.get()).artifactory.renewalError).toBeUndefined()
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
+    const before = store.values.get("SH_ARTIFACTORY_WS_WS")
+    art.clock.s += 16 * 60
+    art.down = true
+    await creds.tick()
+    expect(store.values.get("SH_ARTIFACTORY_WS_WS")).toBe(before)
+    expect(control.syncs).toEqual([])
+    let status = await creds.check()
+    expect(status.artifactory.renewalError).toBe(
+      "Could not reach Artifactory (fetch failed).",
+    )
+    art.down = false
+    await creds.tick()
+    status = await creds.check()
+    expect(status.artifactory.renewalError).toBeUndefined()
+    expect(control.syncs).toHaveLength(1)
+  })
+
+  it("forgets a deleted environment: revokes its tokens and drops its secrets", async () => {
+    const { creds, art, store } = service()
+    await creds.saveArtifactory({ user: USER, token: art.identity })
+    await creds.upCredentials("gone")
+    await creds.environmentDeleted("gone")
+    expect(art.live("silicon-harbor:c0ffee000001:ws:gone")).toEqual([])
+    expect(store.values.has("SH_ARTIFACTORY_WS_GONE")).toBe(false)
+    expect(store.values.has(proxySecret("gone"))).toBe(false)
+  })
+
+  it("cleans up environments deleted elsewhere, once the list has loaded", async () => {
+    const { creds, art, store, envs } = service()
+    await creds.saveArtifactory({ user: USER, token: art.identity })
+    await creds.upCredentials("gone")
+    await creds.upCredentials("kept")
+    await creds.tick()
+    expect(store.values.has(proxySecret("gone"))).toBe(true) // list not loaded
+    envs.knownIds = new Set(["kept"])
+    await creds.tick()
+    expect(store.values.has(proxySecret("gone"))).toBe(false)
+    expect(store.values.has(proxySecret("kept"))).toBe(true)
+  })
+
+  it("removes Artifactory: revokes its tokens, the sidecars get the placeholder", async () => {
+    const { creds, art, envs, store } = service()
+    await creds.saveArtifactory({ user: USER, token: art.identity })
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
+    const status = await creds.removeArtifactory()
+    expect(status.artifactory.state).toBe("missing")
+    expect(art.tokens.every((t) => t.revoked)).toBe(true)
+    expect(envs.ups).toEqual(["ws"])
+    expect(store.values.get("SH_ARTIFACTORY_WS_WS")).toBe(
+      `Bearer ${ARTIFACTORY_PLACEHOLDER}`,
+    )
   })
 
   it("rejects an invalid w3id, a token with spaces, or no token when not set up", async () => {
@@ -398,69 +511,14 @@ describe("credential service", () => {
     ).rejects.toThrow("Artifactory rejected the token (HTTP 401).")
   })
 
-  it("renews when due and delivers, retrying while environments are busy", async () => {
-    const { creds, art, deliveries, busyOnce, gh } = service()
-    gh.token = undefined
-    await creds.saveArtifactory({ user: USER, token: art.identity })
-    deliveries.length = 0
-    await creds.renewNow()
-    expect(deliveries).toEqual([]) // nothing due
-    art.clock.s += 4 * DAY
-    busyOnce()
-    await creds.renewNow()
-    expect(deliveries).toHaveLength(1) // renewed, but one environment was busy
-    await creds.renewNow()
-    expect(deliveries).toHaveLength(2) // nothing due, delivered the pending secrets
-    await creds.renewNow()
-    expect(deliveries).toHaveLength(2)
-  })
-
-  it("shows a failed renewal and clears it once one succeeds", async () => {
-    const { creds, art } = service()
-    await creds.saveArtifactory({ user: USER, token: art.identity })
-    art.clock.s += 4 * DAY
-    art.down = true
-    await creds.renewNow()
-    let status = await creds.check()
-    expect(status.artifactory.renewalError).toBe(
-      "Could not reach Artifactory (fetch failed).",
-    )
-    art.down = false
-    await creds.renewNow()
-    status = await creds.check()
-    expect(status.artifactory.renewalError).toBeUndefined()
-    expect(status.artifactory.state).toBe("ok")
-  })
-
-  it("renews now on request", async () => {
-    const { creds, art, store, deliveries } = service()
-    await creds.saveArtifactory({ user: USER, token: art.identity })
-    const before = store.values.get(SECRET.token)
-    await creds.renewArtifactory()
-    expect(store.values.get(SECRET.token)).not.toBe(before)
-    expect(deliveries).toHaveLength(2)
-  })
-
-  it("removes Artifactory: revokes its tokens and delivers that", async () => {
-    const { creds, art, deliveries } = service()
-    await creds.saveArtifactory({ user: USER, token: art.identity })
-    const status = await creds.removeArtifactory()
-    expect(status.artifactory.state).toBe("missing")
-    expect(art.tokens.every((t) => t.revoked)).toBe(true)
-    expect(deliveries).toHaveLength(2)
-    expect(await creds.upSecretFlags()).toEqual([
-      "SH_GITHUB_IBM_COM_TOKEN,type=mount,target=GITHUB_IBM_COM_TOKEN",
-      "SH_MANAGED,type=mount,target=SILICON_HARBOR",
-    ])
-  })
-
-  it("starts environments without secrets when the store is broken", async () => {
-    const { creds, art, store } = service()
-    await creds.saveArtifactory({ user: USER, token: art.identity })
+  it("fails an up clearly when the secret store is broken", async () => {
+    const { creds, store } = service()
     store.listSecrets = async () => {
       throw new Error("keyring unavailable")
     }
-    expect(await creds.upSecretFlags()).toEqual([])
+    await expect(creds.upCredentials("ws")).rejects.toThrow(
+      "Could not prepare the credentials: keyring unavailable",
+    )
   })
 
   it("shows a signed-out GitHub CLI without asking github.ibm.com", async () => {
@@ -526,6 +584,7 @@ describe("IBM Cloud (docker-credential-icr)", () => {
       host,
       secrets: new FakeStore(),
       tokens: tokensFor(new FakeStore(), new FakeArtifactory()).tokens,
+      sidecars: sidecarWorld().sidecars,
       signIn: new GitHubSignIn({ host, onChange: () => {} }),
       binDir: BIN_DIR,
       fetch: vi.fn(async () => new Response("", { status: 200 })),
@@ -546,7 +605,7 @@ describe("IBM Cloud (docker-credential-icr)", () => {
     await vi.waitFor(() =>
       expect(changes.at(-1)?.ibmCloud).toMatchObject({
         state: "ok",
-        detail: "Logged in as dev@ibm.com.",
+        detail: "Signed in as dev@ibm.com.",
         account: { email: "dev@ibm.com", name: "Dev" },
       }),
     )
@@ -563,7 +622,7 @@ describe("IBM Cloud (docker-credential-icr)", () => {
       await vi.advanceTimersByTimeAsync(10)
       expect(changes.at(-1)?.ibmCloud).toMatchObject({
         state: "signed-out",
-        detail: "Not logged in: the login was cancelled.",
+        detail: "Not signed in: the sign-in was cancelled.",
       })
       expect(changes.at(-1)?.ibmCloud.signingIn).toBeUndefined()
     } finally {
@@ -578,6 +637,7 @@ describe("IBM Cloud (docker-credential-icr)", () => {
       host,
       secrets: new FakeStore(),
       tokens: tokensFor(new FakeStore(), new FakeArtifactory()).tokens,
+      sidecars: sidecarWorld().sidecars,
       signIn: new GitHubSignIn({ host, onChange: () => {} }),
       binDir: BIN_DIR,
       onChange: (s) => changes.push(s),
@@ -598,6 +658,7 @@ describe("credential freshness", () => {
       host,
       secrets: new FakeStore(),
       tokens: tokensFor(new FakeStore(), new FakeArtifactory()).tokens,
+      sidecars: sidecarWorld().sidecars,
       signIn: new GitHubSignIn({ host, onChange: () => {} }),
       binDir: BIN_DIR,
       fetch: vi.fn(async () => new Response("", { status: 200 })),

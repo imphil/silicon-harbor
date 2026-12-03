@@ -86,7 +86,7 @@ async function copyDiagnostics(): Promise<void> {
       {:else if section === "credentials"}
         <p class="sh-muted">
           The sign-ins your environments use. They are kept in your system's
-          password store and given to environments when they start.
+          password store.
         </p>
         <CredentialsPane />
       {:else if section === "ide"}

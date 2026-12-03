@@ -2,51 +2,165 @@
 
 For maintainers of a repository's `.devcontainer/devcontainer.json`. Silicon Harbor runs it with
 the Devsy engine like any dev container configuration, and adds credentials that your setup
-scripts can use.
+scripts and tools can use.
 
 ## What a repository needs
 
 - The repository is reachable over HTTPS on github.ibm.com.
 - `devcontainer.json` names an image users can pull, for example from `icr.io` (Docker uses the
   user's IBM Cloud login) or builds one from a `Dockerfile`.
-- The GitHub CLI (`gh`) in the image, if your scripts use it: Devsy forwards the user's sign-in to
-  it.
+- The image trusts Silicon Harbor's certificate authority, ideally through the
+  [reference script](#trust-the-certificate-authority).
 
-## Credentials in /run/secrets
+## How credentials reach an environment
+
+Environments never hold the user's tokens. They hold **placeholders**: fixed strings, the same for
+every user, which tools send where they would send a token. Next to each environment runs a
+**credential sidecar**. When a request to github.ibm.com or Artifactory carries the placeholder in
+its `Authorization` header (as a `Bearer` or `token` value, or as the password of `Basic`), the
+sidecar replaces it with that environment's real token. Requests without the placeholder are passed
+on unchanged, and so is every other server, with its own certificate.
+
+To read those requests, the sidecar presents certificates from a certificate authority (CA) that
+Silicon Harbor creates on each computer. The CA can only vouch for github.ibm.com,
+eu.artifactory.swg-devops.com and na.artifactory.swg-devops.com; tools reject anything else it
+signs. The environment has to trust it, see below.
+
+Each environment gets its own Artifactory token, valid for 30 minutes and renewed while
+it runs. A placeholder copied out of an environment is worthless, and so is a token after it
+expires.
+
+### Placeholders
+
+Never changing; bake them into container images or configuration files as you like. github.ibm.com:
+
+```text
+sh_placeholder_github_ibm_com
+```
+
+Artifactory (eu. and na.artifactory.swg-devops.com), one line:
+
+```text
+eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InNpbGljb24taGFyYm9yLXBsYWNlaG9sZGVyIn0.eyJpc3MiOiJzaWxpY29uLWhhcmJvciIsInN1YiI6ImpmcnRAc2lsaWNvbi1oYXJib3IvdXNlcnMvcGxhY2Vob2xkZXIiLCJzY3AiOiJhcHBsaWVkLXBlcm1pc3Npb25zL3VzZXIiLCJhdWQiOiIqQCoiLCJqdGkiOiJzaWxpY29uLWhhcmJvci1wbGFjZWhvbGRlciJ9.sh_placeholder_artifactory_swg_devops_com
+```
+
+The Artifactory placeholder looks like an access token (a JWT) so that the JFrog CLI accepts it.
+
+## Files in /run/secrets
 
 Before any lifecycle command runs, Devsy writes these files, owned by the container user with mode
 `0600`:
 
-| File                                | Contents                                                                                                           |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `/run/secrets/ARTIFACTORY_TOKEN`    | Short-lived Artifactory access token (7 days, renewed while Silicon Harbor runs); eu. and na.artifactory accept it |
-| `/run/secrets/IBM_USER`             | The user's w3id                                                                                                    |
-| `/run/secrets/GITHUB_IBM_COM_TOKEN` | The user's GitHub CLI token for github.ibm.com                                                                     |
-| `/run/secrets/SILICON_HARBOR`       | `managed`                                                                                                          |
+| File                                | Contents                                                           |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `/run/secrets/SILICON_HARBOR_CA`    | The certificate authority to trust                                 |
+| `/run/secrets/GITHUB_IBM_COM_TOKEN` | The github.ibm.com placeholder, while the user is signed in        |
+| `/run/secrets/ARTIFACTORY_TOKEN`    | The Artifactory placeholder, while the user has set Artifactory up |
+| `/run/secrets/IBM_USER`             | The user's w3id                                                    |
+| `/run/secrets/SILICON_HARBOR`       | `managed`                                                          |
+
+The token files hold placeholders, so scripts that build `~/.netrc` or the JFrog CLI configuration
+from them keep working unchanged and now write placeholders. Once your image bakes the placeholders
+in, you don't need these two files any more.
 
 `/run/secrets` is an in-memory file system, unless `devcontainer.json` mounts a volume there itself
-(for example one shared by all your containers): then Devsy writes into that volume. Values are
-masked as `***` in hook output and setup history.
+(for example one shared by all your containers): then Devsy writes into that volume. Every
+environment of a computer gets the same values, so a shared volume keeps working. Values are masked
+as `***` in hook output and setup history.
 
-When a value changes (a renewed token, a new github.ibm.com sign-in), Silicon Harbor writes the new files
-into running environments without restarting them. Each file is replaced in one step, so a reader
-never sees half a token.
+## Trust the certificate authority
 
-## Build your files when secrets change
-
-Tools usually want credentials in their own files. Name a command that builds them in
-`customizations.devsy.onSecretsChangedCommand`:
+This is the one step left at runtime: the CA differs from computer to computer. Copy
+{download}`secrets-changed.sh <reference/secrets-changed.sh>` to `.devcontainer/` and run it from
+`onSecretsChangedCommand` (see below), with Node's variable in `containerEnv`:
 
 ```json
 {
+  "containerEnv": { "NODE_EXTRA_CA_CERTS": "/run/secrets/SILICON_HARBOR_CA" },
   "customizations": {
-    "devsy": { "onSecretsChangedCommand": ".devcontainer/secrets-changed.sh" }
+    "devsy": {
+      "onSecretsChangedCommand": "bash .devcontainer/secrets-changed.sh"
+    }
   }
 }
 ```
 
+It puts the CA where tools look:
+
+| Tools                                             | Trust store                         | What the script does                                  |
+| ------------------------------------------------- | ----------------------------------- | ----------------------------------------------------- |
+| git, curl, wget, gh, jf, pip, Python's `ssl`, dnf | the system's                        | `update-ca-certificates` or `update-ca-trust`         |
+| Java: Maven, Gradle, anything on a JDK            | each JDK's `cacerts`                | `keytool -importcert -cacerts` for every JDK it finds |
+| Node, npm                                         | bundled, plus `NODE_EXTRA_CA_CERTS` | `containerEnv` above, and `/etc/profile.d` for shells |
+| conda                                             | its own                             | `conda config --set ssl_verify <system bundle>`       |
+
+It needs `sudo` without a password for the container user (as the Dev Containers project's container images have) or
+runs as root. Python's `requests` uses its own bundle: set
+`"REQUESTS_CA_BUNDLE": "/etc/ssl/certs/ca-certificates.crt"` in `containerEnv` if your tools use it
+directly.
+
+```{literalinclude} reference/secrets-changed.sh
+:language: bash
+```
+
+## Give tools the placeholders
+
+Anything that sends the placeholder for the right server works. The usual places:
+
+**netrc** (git, curl, pip, conda, Python `requests`):
+
+```text
+machine github.ibm.com login x password sh_placeholder_github_ibm_com
+machine eu.artifactory.swg-devops.com login <w3id> password <Artifactory placeholder>
+machine na.artifactory.swg-devops.com login <w3id> password <Artifactory placeholder>
+```
+
+**npm** (`~/.npmrc`):
+
+```ini
+//eu.artifactory.swg-devops.com/artifactory/api/npm/<repository>/:_authToken=<Artifactory placeholder>
+```
+
+**pip** (`pip.conf`), when not using netrc:
+
+```ini
+[global]
+index-url = https://<w3id>:<Artifactory placeholder>@eu.artifactory.swg-devops.com/artifactory/api/pypi/<repository>/simple
+```
+
+**Maven** (`~/.m2/settings.xml`):
+
+```xml
+<servers>
+  <server>
+    <id>artifactory</id>
+    <username><!-- w3id --></username>
+    <password><!-- Artifactory placeholder --></password>
+  </server>
+</servers>
+```
+
+**gh** (`containerEnv`): `"GH_HOST": "github.ibm.com"` and
+`"GH_ENTERPRISE_TOKEN": "sh_placeholder_github_ibm_com"`.
+
+**JFrog CLI**:
+
+```sh
+jf config add na-art --url https://na.artifactory.swg-devops.com \
+  --access-token "<Artifactory placeholder>" --interactive=false
+```
+
+Don't add a refresh token to the JFrog CLI configuration: the CLI would try to renew a placeholder.
+
+**dnf/yum** (`.repo` file): `username=<w3id>` and `password=<Artifactory placeholder>`.
+
+## Build your files when secrets change
+
+Name a command that reacts to `/run/secrets` in `customizations.devsy.onSecretsChangedCommand`:
+
 - It runs as the container user right after Devsy writes `/run/secrets`: on the first start,
-  before `onCreateCommand`, and then whenever a value changed, also in a running environment.
+  before `onCreateCommand`, and then whenever a value changed, also in a running environment (for
+  example after the user changed the w3id, or the CA was replaced).
 - It takes the same forms as the lifecycle commands (a string, an array, or an object of named
   commands).
 - If it fails, the failure is logged and the remaining setup goes on. It runs again with the next
@@ -54,46 +168,8 @@ Tools usually want credentials in their own files. Name a command that builds th
 - Other dev container tools ignore it.
 
 Make it safe to run again, and write each file in one step, so tools never read a half-written
-file. A complete example for Artifactory (eu and na), github.ibm.com and the JFrog CLI:
-
-```sh
-#!/bin/sh
-# .devcontainer/secrets-changed.sh: build the tools' files from /run/secrets.
-set -eu
-S=/run/secrets
-[ -r "$S/ARTIFACTORY_TOKEN" ] && [ -r "$S/IBM_USER" ] || exit 0
-user=$(cat "$S/IBM_USER")
-token=$(cat "$S/ARTIFACTORY_TOKEN")
-
-# put FILE: write stdin to FILE in one step, mode 0600.
-put() {
-  tmp=$(mktemp "$1.XXXXXX")
-  cat > "$tmp"
-  chmod 600 "$tmp"
-  mv -f "$tmp" "$1"
-}
-
-{
-  printf 'machine eu.artifactory.swg-devops.com login %s password %s\n' "$user" "$token"
-  printf 'machine na.artifactory.swg-devops.com login %s password %s\n' "$user" "$token"
-  if [ -r "$S/GITHUB_IBM_COM_TOKEN" ]; then
-    printf 'machine github.ibm.com login %s password %s\n' "$user" "$(cat "$S/GITHUB_IBM_COM_TOKEN")"
-  fi
-} | put "$HOME/.netrc"
-
-mkdir -p "$HOME/.jfrog"
-jq -n --arg user "$user" --arg token "$token" '{
-  servers: [{
-    url: "https://na.artifactory.swg-devops.com/",
-    artifactoryUrl: "https://na.artifactory.swg-devops.com/artifactory/",
-    user: $user, password: $token, serverId: "na-art", isDefault: true
-  }],
-  version: "6"
-}' | put "$HOME/.jfrog/jfrog-cli.conf"
-```
-
-Don't add a `refreshToken` to the JFrog CLI configuration: the CLI would renew the token itself and
-compete with Silicon Harbor.
+file. The reference script above is such a command; existing scripts that build netrc and the JFrog
+CLI configuration from `/run/secrets` can run next to it.
 
 ## Leave logins to Silicon Harbor
 
@@ -115,14 +191,22 @@ your scripts work as before.
 
 ## Lifecycle commands and credentials
 
-Silicon Harbor runs `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and
-`postStartCommand` before it opens the IDE, while it is connected to the environment:
+The sidecar works whenever the environment runs, independent of the IDE or of a connection to the
+user's computer. Git, gh, pip, npm and the other tools can use github.ibm.com and Artifactory in
+every lifecycle command, `postAttachCommand` included, in the IDE, in terminals and in background
+jobs.
 
-| Credential                              | In those commands | In `postAttachCommand` |
-| --------------------------------------- | ----------------- | ---------------------- |
-| Files in `/run/secrets`                 | Yes               | Yes                    |
-| Git over HTTPS to github.ibm.com        | Yes               | No                     |
-| `gh` (`GH_ENTERPRISE_TOKEN`, `GH_HOST`) | Yes               | No                     |
+## Network, host name and ports
 
-In the IDE and in terminals from Silicon Harbor, Git and `gh` always work: they ask the user's
-computer each time.
+The environment shares its network with the sidecar, which Silicon Harbor sets up:
+
+- It is on the `electric-vapor-network` Docker network (Silicon Harbor creates it if needed), so
+  it uses Docker's DNS and reaches other containers on that network by name.
+- Its host name is `<environment id>.silicon-harbor.ibm.com`.
+- Devsy ignores the options of `devcontainer.json` that would set these, with a warning in the log:
+  `appPort`, and in `runArgs` `--network`, `--network-alias`, `--hostname`, `-p`, `-P`, `--expose`,
+  `--dns*`, `--add-host`, `--mac-address`, `--ip*` and `--link*`. Other `runArgs` apply. Use
+  `forwardPorts` to reach a port from the user's computer.
+- Docker Compose configurations aren't supported.
+- Only HTTPS (port 443) to github.ibm.com and Artifactory is handled. Plain HTTP to them goes out
+  without credentials.

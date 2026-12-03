@@ -209,38 +209,34 @@ test("Credentials: GitHub sign-in with a one-time code, then an Artifactory toke
   })
 
   const artifactory = page.getByTestId("cred-artifactory")
-  await expect(artifactory).toContainText("Not set up yet.")
+  await expect(artifactory).toContainText("Not signed in.")
   await expect(artifactory).toContainText("Generate an Identity Token")
   // The w3id defaults to the GitHub account's email address.
   await expect(
     artifactory.getByLabel("w3id (your IBM email address)"),
   ).toHaveValue("jane.doe@ibm.com")
   await artifactory.getByLabel("Identity token").fill("cmVmdGtuOjAxOjE3")
-  await artifactory.getByRole("button", { name: "Save and check" }).click()
-  await expect(artifactory).toContainText("Artifactory accepts the token.")
-  await expect(artifactory).toContainText("w3id: jane.doe@ibm.com")
-  // Silicon Harbor's own tokens, renewed while it runs.
-  await expect(page.getByTestId("artifactory-expiry")).toContainText(
-    "The token in your environments expires in 7 days",
-  )
-  await expect(page.getByTestId("artifactory-expiry")).toContainText(
-    "expires in 90 days",
-  )
+  await artifactory.getByRole("button", { name: "Sign in" }).click()
+  await expect(artifactory).toContainText("Signed in as jane.doe@ibm.com.")
+  // Only what the user acts on: no token details, no renewal button.
+  await expect(artifactory).not.toContainText("expires")
   await expect(
-    artifactory.getByRole("button", { name: "Replace token" }),
+    artifactory.getByRole("button", { name: "Sign in again" }),
   ).toBeVisible()
-  await artifactory.getByRole("button", { name: "Renew now" }).click()
+  await expect(
+    artifactory.getByRole("button", { name: "Sign out" }),
+  ).toBeVisible()
   await expect(
     artifactory.getByRole("button", { name: "Renew now" }),
-  ).toBeEnabled()
-  // IBM Cloud: "Log in" asks docker-credential-icr, which opens the login.
+  ).toHaveCount(0)
+  // IBM Cloud: "Sign in" asks docker-credential-icr, which opens the sign-in.
   const ibmCloud = page.getByTestId("cred-ibmcloud")
-  await expect(ibmCloud).toContainText("Not logged in yet.")
-  await ibmCloud.getByRole("button", { name: "Log in" }).click()
+  await expect(ibmCloud).toContainText("Not signed in.")
+  await ibmCloud.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByTestId("ibmcloud-sign-in")).toContainText(
-    "Log in to IBM Cloud in the browser window that opened.",
+    "Sign in to IBM Cloud in the browser window that opened.",
   )
-  await expect(ibmCloud).toContainText("Logged in as jane.doe@ibm.com.", {
+  await expect(ibmCloud).toContainText("Signed in as jane.doe@ibm.com.", {
     timeout: 10_000,
   })
   await expect(page.getByTestId("github-checked")).toContainText("Checked")

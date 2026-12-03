@@ -1,11 +1,15 @@
 /**
  * IBM Artifactory: the user creates an identity token on the Artifactory web
  * page (there is no sign-in flow we could drive) and pastes it into Silicon
- * Harbor once; artifactory-tokens.ts turns it into renewing tokens and the
- * files the environments read in /run/secrets.
+ * Harbor once; artifactory-tokens.ts turns it into renewing tokens for the
+ * environments' credential sidecars.
  */
 
-export const ARTIFACTORY_URL = "https://eu.artifactory.swg-devops.com/"
+/**
+ * Where the user creates the identity token: eu-blue is reachable in every
+ * VPN configuration. Only for that page; environments use eu and na.
+ */
+export const ARTIFACTORY_URL = "https://eu-blue.artifactory.swg-devops.com/"
 
 /** A file every token for our repositories can read; 200 proves the token works. */
 export const ARTIFACTORY_CHECK_URL =

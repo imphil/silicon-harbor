@@ -1,19 +1,16 @@
+import type { ProviderStore } from "./provider"
+
 /**
- * Artifactory tokens for the shared design (docs/developer/credentials.md, design doc
- * "v1 implementation"): Silicon Harbor keeps a long-lived parent token on this
- * computer and creates short-lived container tokens with it. Containers get
- * the container token and the w3id through Devsy's secret mounts in
- * /run/secrets (while Silicon Harbor manages credentials, see managed.ts);
- * their onSecretsChangedCommand builds netrc and the JFrog CLI config.
+ * Artifactory tokens (docs/developer/credential-sidecar-plan.md): Silicon
+ * Harbor keeps a long-lived parent token on this computer and creates a
+ * short-lived token per environment with it. An environment never sees its
+ * token: the credential sidecar next to it swaps the placeholder for it.
  *
  * Tokens are re-created, not refreshed, the way the containers' own renewal
- * service has done it: create the next token with the current one, then
- * revoke the old one by id. That service proves a normal user may do all of
- * it on na.artifactory (create with a token, 90-day lifetime, list and revoke
- * own tokens).
+ * service has done it: create the next token with the current one. That
+ * service proves a normal user may do all of it on na.artifactory (create
+ * with a token, 90-day lifetime, list and revoke own tokens).
  */
-
-import type { ProviderStore, SecretProvider } from "./provider"
 
 /** The Access API host (as the containers' renewal service uses). */
 export const ARTIFACTORY_API_URL = "https://na.artifactory.swg-devops.com"
@@ -23,27 +20,27 @@ const DAY = 24 * 60 * 60
 export const PARENT_LIFETIME_S = 90 * DAY
 /** Re-create the parent when fewer than this many seconds remain (the renewal service's rule). */
 export const PARENT_RENEW_BEFORE_S = 30 * DAY
-export const CONTAINER_LIFETIME_S = 7 * DAY
-/** Re-create the container token when less than half of its lifetime remains. */
-export const CONTAINER_RENEW_BEFORE_S = CONTAINER_LIFETIME_S / 2
+/**
+ * An environment's token: short, so one that leaks is soon worthless;
+ * renewed at half-life while the environment runs.
+ */
+export const WORKSPACE_LIFETIME_S = 30 * 60
 
 /** Devsy secret names (prefixed: the OS keyring is shared with other Devsy installs). */
 export const SECRET = {
   parent: "SH_ARTIFACTORY_PARENT",
-  token: "SH_ARTIFACTORY_TOKEN",
   user: "SH_IBM_USER",
+  /** Before the sidecar: one token for all environments, in /run/secrets. */
+  legacyToken: "SH_ARTIFACTORY_TOKEN",
 } as const
 
-/** File names in /run/secrets (what the container scripts read). */
-export const TARGET = {
-  token: "ARTIFACTORY_TOKEN",
-  user: "IBM_USER",
-} as const
+/** An environment's `Authorization` value for the sidecar (never mounted). */
+export const WORKSPACE_SECRET_PREFIX = "SH_ARTIFACTORY_WS_"
 
-export const MOUNTED: Array<{ secret: string; target: string }> = [
-  { secret: SECRET.user, target: TARGET.user },
-  { secret: SECRET.token, target: TARGET.token },
-]
+/** Workspace ids are `[0-9a-z-]`: upper case with `_` for `-` is unambiguous. */
+export function workspaceSecret(workspaceId: string): string {
+  return `${WORKSPACE_SECRET_PREFIX}${workspaceId.toUpperCase().replace(/-/g, "_")}`
+}
 
 // ---------------------------------------------------------------------------
 // Tokens
@@ -89,9 +86,18 @@ export function needsRenewal(
   return info.expiresAt - nowS < before
 }
 
-/** Descriptions keep each computer's tokens apart, and the parent apart from the container token. */
-export function description(computerId: string, kind: "parent" | "shared") {
-  return `silicon-harbor:${computerId}:${kind}`
+/**
+ * Descriptions keep each computer's tokens apart, and the parent apart from
+ * the environments'. "shared" is the one container token of before the
+ * sidecar.
+ */
+export function description(
+  computerId: string,
+  kind: "parent" | "shared" | { workspace: string },
+) {
+  return typeof kind === "string"
+    ? `silicon-harbor:${computerId}:${kind}`
+    : `silicon-harbor:${computerId}:ws:${kind.workspace}`
 }
 
 // ---------------------------------------------------------------------------
@@ -244,19 +250,24 @@ export interface ArtifactoryTokensDeps {
 export interface TokenState {
   configured: boolean
   user?: string
-  tokenExpiresAt?: number
   parentExpiresAt?: number
 }
 
-/**
- * Keeps the parent and container token current. Every call is
- * safe to repeat; concurrent callers share one run (a token may only be
- * re-created once at a time, or the clean-up revokes the other one's token).
- */
-export class ArtifactoryTokens implements SecretProvider {
-  readonly id = "artifactory"
+export interface WorkspaceToken {
+  /** `Bearer <token>`; undefined while Artifactory is not set up. */
+  header?: string
+  /** A new token was created (the sidecar needs it). */
+  changed: boolean
+  expiresAt?: number
+}
 
-  private running: Promise<boolean> | null = null
+/**
+ * Keeps the parent and the environments' tokens current. Every call is safe
+ * to repeat; calls run one at a time (two renewals of one token would each
+ * create one).
+ */
+export class ArtifactoryTokens {
+  private running: Promise<unknown> | null = null
 
   constructor(private readonly deps: ArtifactoryTokensDeps) {}
 
@@ -276,26 +287,22 @@ export class ArtifactoryTokens implements SecretProvider {
   }
 
   async state(): Promise<TokenState> {
-    const [parent, token, user] = await Promise.all([
+    const [parent, user] = await Promise.all([
       this.read(SECRET.parent),
-      this.read(SECRET.token),
       this.read(SECRET.user),
     ])
+    const parentExpiresAt = parent ? tokenInfo(parent)?.expiresAt : undefined
     return {
       configured: parent !== undefined,
       ...(user ? { user } : {}),
-      ...(token && tokenInfo(token)?.expiresAt !== undefined
-        ? { tokenExpiresAt: tokenInfo(token)?.expiresAt }
-        : {}),
-      ...(parent && tokenInfo(parent)?.expiresAt !== undefined
-        ? { parentExpiresAt: tokenInfo(parent)?.expiresAt }
-        : {}),
+      ...(parentExpiresAt !== undefined ? { parentExpiresAt } : {}),
     }
   }
 
   /**
    * First setup (or a replacement): the identity token the user pasted
-   * creates a new parent token; then a container token and the files.
+   * creates a new parent token. Environments get their tokens from it when
+   * they next need one.
    */
   async setup(identityToken: string, user: string): Promise<void> {
     await this.exclusive(async () => {
@@ -307,43 +314,95 @@ export class ArtifactoryTokens implements SecretProvider {
       await this.deps.store.setSecret(SECRET.parent, parent.token)
       await this.deps.store.setSecret(SECRET.user, user)
       this.log("parent token created")
-      await this.cleanUp(parent.token, computerId, "parent", parent.id)
-      await this.renewContainerToken(parent.token, computerId, true)
-      return true
+      await this.cleanUp(parent.token, computerId, parent.id)
     })
   }
 
   /**
-   * Re-creates what is due. Resolves true when a mounted secret changed, so
-   * running containers need it delivered.
+   * An environment's token, re-created when less than half of `lifetimeS`
+   * is left (or `force`). The old one is not revoked: requests in flight
+   * finish with it, and it expires on its own.
    */
-  renew(opts: { force?: boolean } = {}): Promise<boolean> {
+  workspaceToken(
+    workspaceId: string,
+    opts: { lifetimeS: number; force?: boolean },
+  ): Promise<WorkspaceToken> {
     return this.exclusive(async () => {
-      let parent = await this.read(SECRET.parent)
-      if (!parent) return false
-      const computerId = await this.deps.computerId()
-      if (needsRenewal(parent, PARENT_RENEW_BEFORE_S, this.now())) {
-        const next = await this.deps.api.createToken(parent, {
-          description: description(computerId, "parent"),
-          expiresIn: PARENT_LIFETIME_S,
-        })
-        await this.deps.store.setSecret(SECRET.parent, next.token)
-        this.log("parent token re-created")
-        await this.cleanUp(next.token, computerId, "parent", next.id)
-        parent = next.token
-      }
-      const renewed = await this.renewContainerToken(
-        parent,
-        computerId,
-        opts.force === true,
+      const parent = await this.currentParent()
+      if (!parent) return { changed: false }
+      const name = workspaceSecret(workspaceId)
+      const stored = await this.read(name)
+      const token = stored?.replace(/^Bearer /, "")
+      if (
+        !opts.force &&
+        token &&
+        // Ours expire; anything else (the placeholder) is replaced.
+        tokenInfo(token)?.expiresAt !== undefined &&
+        !needsRenewal(token, opts.lifetimeS / 2, this.now())
       )
-      return renewed
+        return {
+          header: stored,
+          changed: false,
+          expiresAt: tokenInfo(token)?.expiresAt,
+        }
+      const computerId = await this.deps.computerId()
+      const next = await this.deps.api.createToken(parent, {
+        description: description(computerId, { workspace: workspaceId }),
+        expiresIn: opts.lifetimeS,
+      })
+      const header = `Bearer ${next.token}`
+      await this.deps.store.setSecret(name, header)
+      this.log(`token for ${workspaceId} created`)
+      return { header, changed: true, expiresAt: next.expiresAt }
     })
   }
 
+  /** When an environment's stored token expires (seconds), if it has one. */
+  async workspaceExpiry(workspaceId: string): Promise<number | undefined> {
+    const stored = await this.read(workspaceSecret(workspaceId))
+    return stored
+      ? tokenInfo(stored.replace(/^Bearer /, ""))?.expiresAt
+      : undefined
+  }
+
+  /** The environment is gone: revoke its tokens and forget the secret. */
+  revokeWorkspace(workspaceId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const parent = await this.read(SECRET.parent)
+      if (parent) {
+        const computerId = await this.deps.computerId()
+        const wanted = description(computerId, { workspace: workspaceId })
+        try {
+          for (const t of await this.deps.api.listTokens(parent))
+            if (t.description === wanted)
+              await this.deps.api.revokeToken(parent, t.id)
+        } catch (error) {
+          this.log(
+            `revoking ${workspaceId}'s tokens failed: ${(error as Error).message}`,
+          )
+        }
+      }
+      const name = workspaceSecret(workspaceId)
+      if ((await this.deps.store.listSecrets()).some((e) => e.name === name))
+        await this.deps.store.deleteSecret(name)
+    })
+  }
+
+  /** Workspace ids that have a token secret here. */
+  async workspacesWithTokens(): Promise<string[]> {
+    return (await this.deps.store.listSecrets())
+      .filter((e) => e.name.startsWith(WORKSPACE_SECRET_PREFIX))
+      .map((e) =>
+        e.name
+          .slice(WORKSPACE_SECRET_PREFIX.length)
+          .toLowerCase()
+          .replace(/_/g, "-"),
+      )
+  }
+
   /**
-   * "Remove": revoke this computer's tokens (all container tokens, then the
-   * parent) and forget them.
+   * "Remove": revoke every token of this computer (the environments', the
+   * old shared one, then the parent) and forget them.
    */
   async remove(): Promise<void> {
     await this.exclusive(async () => {
@@ -351,87 +410,76 @@ export class ArtifactoryTokens implements SecretProvider {
       if (parent) {
         const computerId = await this.deps.computerId()
         const parentId = tokenInfo(parent)?.id
+        const ours = `silicon-harbor:${computerId}:`
         try {
-          const ours = (await this.deps.api.listTokens(parent)).filter(
-            (t) =>
-              t.description === description(computerId, "shared") ||
-              (t.description === description(computerId, "parent") &&
-                t.id !== parentId),
-          )
-          for (const t of ours) await this.deps.api.revokeToken(parent, t.id)
+          for (const t of await this.deps.api.listTokens(parent))
+            if (t.description?.startsWith(ours) && t.id !== parentId)
+              await this.deps.api.revokeToken(parent, t.id)
           if (parentId) await this.deps.api.revokeToken(parent, parentId)
         } catch (error) {
           this.log(`revoking failed: ${(error as Error).message}`)
         }
       }
-      const stored = new Set(
-        (await this.deps.store.listSecrets()).map((e) => e.name),
-      )
-      for (const name of [SECRET.parent, SECRET.token, SECRET.user])
-        if (stored.has(name)) await this.deps.store.deleteSecret(name)
+      for (const e of await this.deps.store.listSecrets())
+        if (
+          e.name === SECRET.parent ||
+          e.name === SECRET.user ||
+          e.name === SECRET.legacyToken ||
+          e.name.startsWith(WORKSPACE_SECRET_PREFIX)
+        )
+          await this.deps.store.deleteSecret(e.name)
       this.log("tokens removed")
-      return true
     })
   }
 
-  /** SecretProvider: renewal as above. */
-  refresh(opts: { force?: boolean } = {}): Promise<boolean> {
-    return this.renew(opts)
-  }
-
-  /** SecretProvider: the `--secret` specs. */
-  secrets(): Promise<string[]> {
-    return this.mounts()
-  }
-
-  /** `--secret` specs for `up`: whichever secrets exist, the marker last. */
-  async mounts(): Promise<string[]> {
-    const available = new Set(
-      (await this.deps.store.listSecrets())
-        .filter((e) => e.availability === "available")
-        .map((e) => e.name),
-    )
-    return MOUNTED.filter((m) => available.has(m.secret)).map(
-      (m) => `${m.secret},type=mount,target=${m.target}`,
-    )
+  /**
+   * Before the sidecar, one token for all environments sat in
+   * /run/secrets. Forget it; environments started that way keep it until it
+   * expires (at most 7 days) or they restart with the sidecar.
+   */
+  async forgetLegacyToken(): Promise<void> {
+    if (
+      (await this.deps.store.listSecrets()).some(
+        (e) => e.name === SECRET.legacyToken,
+      )
+    ) {
+      await this.deps.store.deleteSecret(SECRET.legacyToken)
+      this.log("shared container token of before the sidecar forgotten")
+    }
   }
 
   // -------------------------------------------------------------------------
 
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const run = (this.running ?? Promise.resolve(false))
-      .catch(() => false)
+    const run = (this.running ?? Promise.resolve())
+      .catch(() => undefined)
       .then(fn)
-    this.running = run.then(
-      () => false,
-      () => false,
-    )
+    this.running = run.catch(() => undefined)
     return run
   }
 
-  private async renewContainerToken(
-    parent: string,
-    computerId: string,
-    force: boolean,
-  ): Promise<boolean> {
-    const current = await this.read(SECRET.token)
-    if (
-      !force &&
-      current &&
-      tokenInfo(current) &&
-      !needsRenewal(current, CONTAINER_RENEW_BEFORE_S, this.now())
-    )
-      return false
+  /** The parent token, re-created first when it is due. */
+  private async currentParent(): Promise<string | undefined> {
+    const parent = await this.read(SECRET.parent)
+    if (!parent || !needsRenewal(parent, PARENT_RENEW_BEFORE_S, this.now()))
+      return parent
+    const computerId = await this.deps.computerId()
     const next = await this.deps.api.createToken(parent, {
-      description: description(computerId, "shared"),
-      expiresIn: CONTAINER_LIFETIME_S,
+      description: description(computerId, "parent"),
+      expiresIn: PARENT_LIFETIME_S,
     })
-    await this.deps.store.setSecret(SECRET.token, next.token)
-    this.log("container token re-created")
-    // The previous container token is not revoked: containers that have not
-    // received the new files yet (busy, or without a shared volume) keep
-    // working until it expires, at most half a lifetime later.
-    return true
+    await this.deps.store.setSecret(SECRET.parent, next.token)
+    this.log("parent token re-created")
+    await this.cleanUp(next.token, computerId, next.id)
+    return next.token
+  }
+
+  /** Re-creates the parent when due; true when it did. */
+  async renewParent(): Promise<boolean> {
+    return this.exclusive(async () => {
+      const before = await this.read(SECRET.parent)
+      return before !== undefined && (await this.currentParent()) !== before
+    })
   }
 
   /**
@@ -441,11 +489,10 @@ export class ArtifactoryTokens implements SecretProvider {
   private async cleanUp(
     auth: string,
     computerId: string,
-    kind: "parent",
     keepId: string,
   ): Promise<void> {
     if (!keepId) return
-    const wanted = description(computerId, kind)
+    const wanted = description(computerId, "parent")
     try {
       const tokens = await this.deps.api.listTokens(auth)
       for (const t of tokens)

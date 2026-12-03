@@ -2,6 +2,7 @@ import type { z } from "zod"
 import type { CliResult, CliStream, DevsyCli, StreamHandle } from "./runner"
 import {
   type CliErrorInfo,
+  CredentialStatusSchema,
   type Envelope,
   type LogRecord,
   type ParsedLine,
@@ -122,6 +123,11 @@ export interface UpArgs {
    */
   secrets?: string[]
   /**
+   * --credential-proxy (our Devsy fork): the secret with the configuration of
+   * the environment's credential sidecar.
+   */
+  credentialProxy?: string
+  /**
    * --wait-for (our Devsy fork): run the lifecycle hooks up to this one
    * before `up` returns, while the forwarded Git and GitHub CLI credentials
    * are reachable.
@@ -187,6 +193,8 @@ export class DevsyClient {
     if (args.sshConfigPath) cliArgs.push("--ssh-config", args.sshConfigPath)
     if (args.cloneIntoVolume) cliArgs.push("--clone-into-volume")
     for (const secret of args.secrets ?? []) cliArgs.push("--secret", secret)
+    if (args.credentialProxy)
+      cliArgs.push("--credential-proxy", args.credentialProxy)
     if (args.waitFor) cliArgs.push("--wait-for", args.waitFor)
     cliArgs.push("--detach")
     return parseJson(await this.run(cliArgs, 60_000), TaskEnvelopeSchema)
@@ -220,6 +228,34 @@ export class DevsyClient {
   /** `workspace delete` (not detached). */
   delete(id: string, callbacks: FollowCallbacks): StreamHandle {
     return this.streamEnvelopes(["workspace", "delete", id], callbacks, true)
+  }
+
+  /**
+   * `workspace credential status` (fork): missing (no sidecar), stopped,
+   * waiting (running without its tokens) or running.
+   */
+  async credentialStatus(
+    id: string,
+  ): Promise<"missing" | "stopped" | "waiting" | "running"> {
+    return parseJson(
+      await this.run(["workspace", "credential", "status", id], 60_000),
+      CredentialStatusSchema,
+    ).status
+  }
+
+  /** `workspace credential sync` (fork): the current tokens into the running sidecar. */
+  async credentialSync(id: string, configSecret: string): Promise<void> {
+    await this.run(
+      [
+        "workspace",
+        "credential",
+        "sync",
+        id,
+        "--credential-proxy",
+        configSecret,
+      ],
+      120_000,
+    )
   }
 
   async setIde(id: string, ide: string): Promise<void> {

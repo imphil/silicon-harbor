@@ -16,14 +16,14 @@ every time the app starts.
 
 ## What is checked
 
-| Item                            | macOS                                                          | Windows                                  | Fedora                                                        |
-| ------------------------------- | -------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------- |
-| **Container engine**            | Rancher Desktop, set to the `dockerd (moby)` engine            | Rancher Desktop, set to `dockerd (moby)` | Docker Engine (`moby-engine`), with you in the `docker` group |
-| **WSL 2**                       | –                                                              | Needed by Rancher Desktop                | –                                                             |
-| **XQuartz**                     | For graphical tools in environments                            | –                                        | –                                                             |
-| **IBM Cloud credential helper** | `docker-credential-icr`, used by Docker for images on `icr.io` | same                                     | same                                                          |
-| **Git and GitHub CLI**          | Git and `gh`, signed in to github.ibm.com and used by Git      | same                                     | same                                                          |
-| **IDE**                         | IBM Bob, VS Code or VSCodium                                   | same                                     | same                                                          |
+| Item                            | macOS                                                                    | Windows                                  | Fedora                                                        |
+| ------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------- | ------------------------------------------------------------- |
+| **Container engine**            | Rancher Desktop, set to the `dockerd (moby)` engine                      | Rancher Desktop, set to `dockerd (moby)` | Docker Engine (`moby-engine`), with you in the `docker` group |
+| **WSL 2**                       | –                                                                        | Needed by Rancher Desktop                | –                                                             |
+| **XQuartz**                     | For graphical tools in environments                                      | –                                        | –                                                             |
+| **IBM Cloud credential helper** | `docker-credential-icr`, used by Docker for container images on `icr.io` | same                                     | same                                                          |
+| **Git and GitHub CLI**          | Git and `gh`, signed in to github.ibm.com and used by Git                | same                                     | same                                                          |
+| **IDE**                         | IBM Bob, VS Code or VSCodium                                             | same                                     | same                                                          |
 
 Some fixes finish only after you log out and back in (XQuartz, the `docker` group on Fedora) or
 restart Windows (WSL 2). Silicon Harbor remembers that and says so until it sees the change.

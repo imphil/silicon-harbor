@@ -52,6 +52,29 @@ export async function ghSignedIn(host: Host): Promise<boolean> {
   return hosts !== null && new RegExp(`^${escaped}:\\s*$`, "m").test(hosts)
 }
 
+/**
+ * The account gh is signed in with on GIT_HOST: the `user:` of its block in
+ * hosts.yml. Undefined when not signed in or not recorded.
+ */
+export async function ghLogin(host: Host): Promise<string | undefined> {
+  const sep = host.platform === "win32" ? "\\" : "/"
+  const hosts = await host.readText(`${ghConfigDir(host)}${sep}hosts.yml`)
+  return hosts === null ? undefined : loginFromHostsYml(hosts)
+}
+
+/** Parses hosts.yml without a YAML library: top-level host keys, indented fields. */
+export function loginFromHostsYml(text: string): string | undefined {
+  let inBlock = false
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\S/.test(line)) inBlock = line.replace(/:\s*$/, "") === GIT_HOST
+    else if (inBlock) {
+      const match = /^\s+user:\s*["']?([^"'\s]+)["']?\s*$/.exec(line)
+      if (match) return match[1]
+    }
+  }
+  return undefined
+}
+
 /** gh is Git's credential helper for GIT_HOST (host-specific or global). */
 export async function ghHelperConfigured(host: Host): Promise<boolean> {
   for (const key of [

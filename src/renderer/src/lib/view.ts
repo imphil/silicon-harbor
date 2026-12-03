@@ -6,6 +6,7 @@ import type {
   Environment,
   IdeId,
   OperationKind,
+  SidecarState,
   StepId,
   UserError,
 } from "$shared/api"
@@ -134,6 +135,36 @@ export function expiresIn(iso: string | undefined, now = Date.now()): string {
   if (hours < 48)
     return hours === 1 ? "expires in 1 hour" : `expires in ${hours} hours`
   return `expires in ${Math.round(hours / 24)} days`
+}
+
+/**
+ * What to tell the user about a running environment's sign-ins, if anything:
+ * only a problem, or something they should do.
+ */
+export function signInNotice(
+  sidecar: SidecarState | undefined,
+): { kind: "info" | "warning"; text: string } | undefined {
+  if (!sidecar) return undefined
+  if (sidecar.error)
+    return {
+      kind: "warning",
+      text: `Silicon Harbor could not update this environment's sign-ins: ${sidecar.error} It tries again every minute.`,
+    }
+  switch (sidecar.status) {
+    case "waiting":
+    case "stopped":
+      return {
+        kind: "info",
+        text: "Updating this environment's sign-ins. This takes up to a minute.",
+      }
+    case "missing":
+      return {
+        kind: "warning",
+        text: "Stop and start this environment to keep its sign-ins working. Its container is re-created once; your files in the repository are kept.",
+      }
+    default:
+      return undefined
+  }
 }
 
 /** Strips the scheme for compact display: github.ibm.com/org/repo */

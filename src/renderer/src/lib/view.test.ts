@@ -7,6 +7,7 @@ import {
   primaryAction,
   relativeTime,
   shortRepo,
+  signInNotice,
   statusView,
   stepLabel,
 } from "./view"
@@ -130,5 +131,25 @@ describe("shortRepo and matchesSearch", () => {
     expect(matchesSearch(base, "main")).toBe(true)
     expect(matchesSearch(base, "")).toBe(true)
     expect(matchesSearch(base, "dft")).toBe(false)
+  })
+})
+
+describe("signInNotice", () => {
+  it("says nothing while the sign-ins work", () => {
+    expect(signInNotice(undefined)).toBeUndefined()
+    expect(signInNotice({ status: "running" })).toBeUndefined()
+    expect(signInNotice({ status: "unknown" })).toBeUndefined()
+  })
+
+  it("tells what to do, in plain words", () => {
+    expect(signInNotice({ status: "missing" })).toMatchObject({
+      kind: "warning",
+      text: expect.stringContaining("Stop and start this environment"),
+    })
+    expect(signInNotice({ status: "waiting" })?.kind).toBe("info")
+    expect(
+      signInNotice({ status: "running", error: "Could not reach Artifactory." })
+        ?.text,
+    ).toContain("Could not reach Artifactory. It tries again every minute.")
   })
 })

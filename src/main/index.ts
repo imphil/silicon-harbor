@@ -15,9 +15,15 @@ import {
   ArtifactoryTokens,
 } from "./credentials/artifactory-tokens.js"
 import { loadComputerId } from "./credentials/computer-id.js"
-import { type DeviceCode, GitHubSignIn, ghToken } from "./credentials/github.js"
+import {
+  type DeviceCode,
+  GitHubSignIn,
+  ghLogin,
+  ghToken,
+} from "./credentials/github.js"
 import { GitHubToken } from "./credentials/github-token.js"
 import { CredentialService } from "./credentials/service.js"
+import { Sidecars } from "./credentials/sidecar.js"
 import { DevsyClient } from "./devsy/client.js"
 import {
   buildCliEnv,
@@ -119,6 +125,17 @@ function startBackend(): void {
   const githubToken = new GitHubToken({
     store: client,
     token: () => ghToken(host),
+    login: () => ghLogin(host),
+    log: (entry) => setupLog.write(entry),
+  })
+  const sidecars = new Sidecars({
+    store: client,
+    tokens,
+    github: githubToken,
+    control: {
+      status: (id) => client.credentialStatus(id),
+      sync: (id, secret) => client.credentialSync(id, secret),
+    },
     log: (entry) => setupLog.write(entry),
   })
   const credentials = new CredentialService({
@@ -126,11 +143,8 @@ function startBackend(): void {
     secrets: client,
     signIn: gitHubSignIn,
     tokens,
-    providers: [githubToken, tokens],
-    deliver: () =>
-      environments
-        ? environments.deliverSecrets()
-        : Promise.resolve({ delivered: 0, busy: 0, failed: 0 }),
+    sidecars,
+    environments: () => environments ?? undefined,
     binDir,
     log: (entry) => setupLog.write(entry),
     onChange: (status) => broadcast(IpcChannel.evtCredentials, status),
@@ -143,7 +157,9 @@ function startBackend(): void {
     // Docker runs in a VM on macOS and Windows; a bind-mounted source is
     // slow there. On Linux the host folder is native and stays visible.
     cloneIntoVolume: cloneIntoVolumeFor(process.platform),
-    upSecrets: () => credentials.upSecretFlags(),
+    upCredentials: (id) => credentials.upCredentials(id),
+    sidecar: (id) => sidecars.state(id),
+    onDeleted: (id) => void credentials.environmentDeleted(id),
     onChange: (envs) => broadcast(IpcChannel.evtEnvironments, envs),
     onLog: (id, line) => broadcast(IpcChannel.evtLog, { id, line }),
   })
@@ -180,7 +196,7 @@ function startBackend(): void {
   })
   void environments.start()
   void requirements.check()
-  // Artifactory tokens: renewed shortly after start, hourly, and on wake-up.
+  // Tokens and sidecars: shortly after start, every minute, and on wake-up.
   credentials.startSchedule()
   powerMonitor.on("resume", () => credentials.wake())
   // Keep "This computer" (and the header's Ready / issue status) current
