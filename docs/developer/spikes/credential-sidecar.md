@@ -191,10 +191,26 @@ holder, sidecar and redirect started beforehand in place of Devsy:
     `/api/`.
   - Does Artifactory accept Bearer for pip, npm, Maven, conda and RPM
     repositories?
-- **Rancher Desktop** (Windows and macOS, Docker engine): the namespace,
-  iptables and `docker exec` setup all run inside its VM, so it should behave
-  as on Docker CE. Not verified, in particular the `owner` match and
-  `REDIRECT` in the VM's kernel.
+- **Rancher Desktop** (Docker engine) was not run. Everything the sidecar
+  needs happens inside Rancher Desktop's Linux VM: the namespaces, the
+  iptables rule, Envoy, and `docker exec`. What could differ is the VM's
+  kernel and its file sharing:
+  - Windows: dockerd runs in a WSL2 distribution on Microsoft's WSL2 kernel
+    (6.18, `config-wsl` and `config-wsl-arm64`).
+  - macOS: dockerd runs in a Lima VM booting `alpine-lima` (Alpine 3.24.1,
+    kernel flavour `virt`, x86_64 and aarch64).
+  - Both kernels build what the redirect rule needs as modules: `REDIRECT`,
+    the `owner` match, and the nftables compatibility layer (`NFT_COMPAT`)
+    that the container's `iptables` uses. Envoy's `SO_ORIGINAL_DST` comes
+    with NAT. In Alpine's minimal configs some of these come in through
+    `select` (for example `IP_NF_TARGET_REDIRECT` selects the generic
+    `REDIRECT` target). This is read from the published configs, not run.
+  - Both share host folders into the VM (9p on WSL2; virtiofs or
+    reverse-sshfs on Lima), where file-change events from the host usually
+    don't arrive. Token delivery with `docker exec` doesn't depend on them.
+    The certificates are read once at start and are fine on a bind mount.
+  - Apple Silicon needs arm64 images. Envoy, the javascript-node image and
+    the Python image have them.
 - **Port 80:** not intercepted. Plain HTTP to these hosts goes out without
   credentials.
 - **Devsy:**
