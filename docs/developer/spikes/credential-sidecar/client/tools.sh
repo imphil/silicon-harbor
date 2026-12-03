@@ -12,4 +12,6 @@ check "jf rt ping, placeholder as access token" jf rt ping --url "$URL" --access
 check "jf rt ping, user + placeholder as password" jf rt ping --url "$URL" --user demo --password "$ARTIFACTORY_TOKEN"
 check "jf config add, placeholder as access token" jf config add sh --artifactory-url "$URL" --access-token "$ARTIFACTORY_TOKEN" --interactive=false
 check "jf rt curl with the saved server" jf rt curl -s -XGET /api/system/version --server-id sh
+refuse "jf (Go) rejects rogue.example.com" jf rt ping --url https://rogue.example.com/artifactory --access-token "$ARTIFACTORY_TOKEN"
+refuse "gh (Go) rejects rogue.example.com" env GH_HOST=rogue.example.com GH_ENTERPRISE_TOKEN=x gh api user
 summary

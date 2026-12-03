@@ -185,7 +185,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-ctx.load_cert_chain("/spike/upstream/certs/server.crt", "/spike/upstream/certs/server.key")
+ctx.load_cert_chain(
+    os.environ.get("CERT", "/spike/upstream/certs/server.crt"),
+    os.environ.get("KEY", "/spike/upstream/certs/server.key"),
+)
 server = ThreadingHTTPServer(("0.0.0.0", 443), Handler)
 server.socket = ctx.wrap_socket(server.socket, server_side=True)
 print("upstream ready", flush=True)

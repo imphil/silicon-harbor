@@ -56,6 +56,12 @@ refuse "node fetch, default trust (bundled CAs only)" as_dev node -e "$NODE_FETC
 check "node fetch, NODE_EXTRA_CA_CERTS" as_dev env NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/silicon-harbor.crt node -e "$NODE_FETCH"
 check "node fetch, --use-system-ca" as_dev node --use-system-ca -e "$NODE_FETCH"
 
+echo "== Name constraints: a certificate from the Silicon Harbor CA for another host"
+refuse "curl rejects rogue.example.com" as_dev curl -sS --max-time 5 https://rogue.example.com/
+ROGUE_FETCH='fetch("https://rogue.example.com/").then(r=>console.log("HTTP "+r.status)).catch(e=>{console.error((e.cause?.code||"")+": "+(e.cause?.message||e.message));process.exit(1)})'
+refuse "node (NODE_EXTRA_CA_CERTS) rejects rogue.example.com" as_dev env NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/silicon-harbor.crt node -e "$ROGUE_FETCH"
+refuse "node (--use-system-ca) rejects rogue.example.com" as_dev node --use-system-ca -e "$ROGUE_FETCH"
+
 echo "== A host that is not intercepted"
 check "other.example.com receives exactly what the client sent" as_dev curl -sSf -H "Authorization: Bearer $GITHUB_IBM_COM_TOKEN" https://other.example.com/
 

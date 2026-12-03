@@ -62,6 +62,24 @@ Maven and Gradle first ask without credentials, get 401, and retry with the
 placeholder, like git. pip and npm follow the absolute download URLs in
 Artifactory-style metadata.
 
+### Name constraints (`run.sh`, `clients.sh`)
+
+The Silicon Harbor CA has two levels (see "How it works"). The intermediate
+may only vouch for the intercepted hosts. A separate server presents a
+certificate for `rogue.example.com` signed by that intermediate, standing in
+for a leaked key. It isn't intercepted, so each client sees it directly.
+
+| Client                                          | github.ibm.com (intercepted) | rogue.example.com                            |
+| ----------------------------------------------- | ---------------------------- | -------------------------------------------- |
+| curl (OpenSSL)                                  | ✅ accepted                  | ✅ rejected: permitted subtree violation     |
+| Python `urllib`                                 | ✅ accepted                  | ✅ rejected: permitted subtree violation     |
+| Node (`NODE_EXTRA_CA_CERTS`, `--use-system-ca`) | ✅ accepted                  | ✅ rejected: permitted subtree violation     |
+| `gh`, `jf` (Go)                                 | ✅ accepted                  | ✅ rejected: not permitted by any constraint |
+| Java 21 (Maven and Gradle images)               | ✅ accepted                  | ✅ rejected: name constraints check failed   |
+
+With the constraint on the root only, Java accepted the rogue certificate.
+The others rejected it either way.
+
 ### Devsy (`devsy.sh`)
 
 A real `devsy workspace up` (v1.27.1-phw.10, Docker provider), with the
@@ -83,7 +101,7 @@ holder, sidecar and redirect started beforehand in place of Devsy:
             shared network namespace (owned by a holder container)
  ┌───────────────────────────────────────────────────────────────────────┐
  │  dev container                  Envoy sidecar (uid 101)                │
- │  placeholders, SH CA cert       real tokens (tmpfs), SH CA key         │
+ │  placeholders, SH root cert     real tokens (tmpfs), host certs + keys │
  │        │                                ▲                               │
  │        │ TCP :443 ── iptables REDIRECT ─┘ :15001                        │
  │        │            (not for uid 101 or loopback)                       │
@@ -98,26 +116,31 @@ holder, sidecar and redirect started beforehand in place of Devsy:
                               github.ibm.com, Artifactory, everything else
 ```
 
+1. **The Silicon Harbor CA** has two levels. The root signs one intermediate,
+   then its key is deleted. The intermediate carries the name constraints
+   (github.ibm.com and the Artifactory hosts) and issues the sidecar's host
+   certificates. Containers trust the root. No key exists that could sign for
+   another host.
 1. A **holder container** (`sleep infinity`, like a Kubernetes pause
    container) owns the network namespace. It is the one attached to the shared
    user-defined bridge network, so the namespace uses Docker's embedded DNS.
-2. **Envoy** joins the holder's namespace and runs as uid 101. It has no admin
+1. **Envoy** joins the holder's namespace and runs as uid 101. It has no admin
    interface. Its token directory is a `tmpfs`. It waits there until both
    tokens have arrived, then starts.
-3. **Silicon Harbor delivers the tokens** (`set-secret.sh`). The full header
+1. **Silicon Harbor delivers the tokens** (`set-secret.sh`). The full header
    value, for example `Basic base64(user:token)` for github.ibm.com or
    `Bearer token` for Artifactory, goes on stdin through `docker exec` into
    the tmpfs. A rename makes Envoy load it. The token is never on a command
    line or a disk, and delivery doesn't depend on the host's file system.
-4. A short-lived **init container** with `NET_ADMIN` adds a NAT rule: outbound
+1. A short-lived **init container** with `NET_ADMIN` adds a NAT rule: outbound
    TCP 443 goes to Envoy's port 15001, except Envoy's own traffic (uid 101) and
    loopback.
-5. The **dev container** joins the same namespace without `NET_ADMIN`.
-6. **Envoy** (see `envoy.yaml`):
+1. The **dev container** joins the same namespace without `NET_ADMIN`.
+1. **Envoy** (see `envoy.yaml`):
    - Listener filters `original_dst` and `tls_inspector` recover the original
      destination and read the SNI.
    - One filter chain per intercepted host terminates TLS with a certificate
-     from the Silicon Harbor CA.
+     from the intermediate, and sends the intermediate along.
    - `swap.lua` first removes any `x-sh-swap` header the client sent. It then
      decodes `Authorization` (`Bearer`, `token`, or the password in `Basic`).
      If that equals the host's placeholder, taken from the route's metadata, it
@@ -131,7 +154,7 @@ holder, sidecar and redirect started beforehand in place of Devsy:
      matter for these hosts.
    - The default filter chain is `tcp_proxy` to an `ORIGINAL_DST` cluster.
      Other hosts aren't decrypted.
-7. **The dev container** gets the placeholders and the CA certificate as Devsy
+1. **The dev container** gets the placeholders and the root certificate as Devsy
    secrets. Its `onSecretsChangedCommand` adds the CA to the trust stores and
    writes netrc and similar files, as it does with real tokens today.
 
@@ -153,6 +176,10 @@ holder, sidecar and redirect started beforehand in place of Devsy:
   (see the client table). The container's hook can apply all of them:
   `NODE_EXTRA_CA_CERTS`, `keytool -importcert -cacerts`, and conda's
   `ssl_verify`.
+- **Name constraints belong on an intermediate.** Java ignores them on a
+  trusted root; every client tested enforces them on an intermediate. With the
+  root's key deleted after signing the intermediate, a leaked key can't vouch
+  for any other host. Changing the intercepted hosts means a new root.
 - **The CA must be well-formed.** Python 3.13 verifies strictly and rejected a
   CA without `keyUsage`. The CA needs `basicConstraints=critical,CA:TRUE` and
   `keyUsage=critical,keyCertSign,cRLSign`. Leaf certificates need
@@ -243,16 +270,16 @@ deletes the workspace at the end. Each script removes its containers,
 networks and volumes. Pulled images stay, including Devsy's helper image
 `busybox:latest`.
 
-| File                                      | Role                                                                      |
-| ----------------------------------------- | ------------------------------------------------------------------------- |
-| `lib.sh`                                  | shared setup: certificates, packages, upstream, holder, sidecar, redirect |
-| `run.sh`, `clients.sh`, `devsy.sh`        | the three suites                                                          |
-| `envoy.yaml`                              | the sidecar                                                               |
-| `swap.lua`                                | marks requests that carry the host's placeholder                          |
-| `redirect.sh`                             | the init container's iptables rules                                       |
-| `set-secret.sh`                           | delivers a token the way Silicon Harbor would                             |
-| `client/`                                 | the checks run inside each client container                               |
-| `workspace/`                              | the Devsy workspace, with its `onSecretsChangedCommand`                   |
-| `upstream/server.py`, `upstream/start.sh` | fake github.ibm.com, Artifactory and `other.example.com`                  |
-| `make_packages.py`, `build-rpm.sh`        | the PyPI, Maven, npm, conda and RPM packages the fake Artifactory serves  |
-| `tools.Dockerfile`                        | the dev image plus `gh` and `jf`                                          |
+| File                                      | Role                                                                          |
+| ----------------------------------------- | ----------------------------------------------------------------------------- |
+| `lib.sh`                                  | shared setup: certificates, packages, upstream, holder, sidecar, redirect     |
+| `run.sh`, `clients.sh`, `devsy.sh`        | the three suites                                                              |
+| `envoy.yaml`                              | the sidecar                                                                   |
+| `swap.lua`                                | marks requests that carry the host's placeholder                              |
+| `redirect.sh`                             | the init container's iptables rules                                           |
+| `set-secret.sh`                           | delivers a token the way Silicon Harbor would                                 |
+| `client/`                                 | the checks run inside each client container                                   |
+| `workspace/`                              | the Devsy workspace, with its `onSecretsChangedCommand`                       |
+| `upstream/server.py`, `upstream/start.sh` | fake github.ibm.com, Artifactory, `other.example.com` and `rogue.example.com` |
+| `make_packages.py`, `build-rpm.sh`        | the PyPI, Maven, npm, conda and RPM packages the fake Artifactory serves      |
+| `tools.Dockerfile`                        | the dev image plus `gh` and `jf`                                              |

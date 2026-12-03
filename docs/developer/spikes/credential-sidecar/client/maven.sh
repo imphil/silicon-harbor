@@ -18,4 +18,6 @@ try "CA in the system store only (update-ca-certificates)" "${GET[@]}"
 keytool -importcert -noprompt -cacerts -storepass changeit -alias silicon-harbor -file /spike/sh-ca.crt >/dev/null 2>&1
 check "CA imported into Java's cacerts (keytool)" "${GET[@]}"
 check "artifact in the local repository" ls /root/.m2/repository/com/example/shdemo/0.1/shdemo-0.1.jar
+check "java accepts github.ibm.com (intercepted)" java /spike/Check.java https://github.ibm.com/api/v3/user
+refuse "java rejects rogue.example.com" java /spike/Check.java https://rogue.example.com/
 summary
