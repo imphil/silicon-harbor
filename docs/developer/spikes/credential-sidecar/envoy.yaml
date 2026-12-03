@@ -1,0 +1,220 @@
+# Credential sidecar. No admin interface: it would listen inside the network
+# namespace the dev container shares.
+#
+# Per intercepted host: swap.lua marks requests that carry the host's
+# placeholder; credential_injector is skipped unless the request is marked, and
+# then replaces Authorization with the real value. Everything else passes
+# unchanged.
+node:
+  id: credential-sidecar
+  cluster: silicon-harbor
+static_resources:
+  listeners:
+    - name: outbound
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 15001
+      listener_filters:
+        - name: envoy.filters.listener.original_dst
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.original_dst.v3.OriginalDst
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      filter_chains:
+        - name: github
+          filter_chain_match:
+            server_names: ["github.ibm.com"]
+          transport_socket: &intercept_tls
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                alpn_protocols: ["h2", "http/1.1"]
+                tls_certificates:
+                  - certificate_chain:
+                      filename: /etc/envoy/certs/intercept.crt
+                    private_key:
+                      filename: /etc/envoy/certs/intercept.key
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: github
+                codec_type: AUTO
+                route_config:
+                  virtual_hosts:
+                    - name: github
+                      domains: ["*"]
+                      request_headers_to_remove: ["x-sh-swap"]
+                      routes:
+                        - match:
+                            prefix: "/"
+                          route:
+                            cluster: github
+                            timeout: 0s
+                          metadata:
+                            filter_metadata:
+                              envoy.filters.http.lua:
+                                placeholder: sh-placeholder-github
+                http_filters:
+                  - &swap_lua
+                    name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        filename: /etc/envoy/swap.lua
+                  - name: credential-injector-if-marked
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher
+                      xds_matcher: &skip_unless_marked
+                        matcher_list:
+                          matchers:
+                            - predicate:
+                                not_matcher:
+                                  single_predicate:
+                                    input:
+                                      name: request-headers
+                                      typed_config:
+                                        "@type": type.googleapis.com/envoy.type.matcher.v3.HttpRequestHeaderMatchInput
+                                        header_name: x-sh-swap
+                                    value_match:
+                                      exact: "1"
+                              on_match:
+                                action:
+                                  name: skip
+                                  typed_config:
+                                    "@type": type.googleapis.com/envoy.extensions.filters.common.matcher.action.v3.SkipFilter
+                      extension_config:
+                        name: envoy.filters.http.credential_injector
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
+                          overwrite: true
+                          credential:
+                            name: envoy.http.injected_credentials.generic
+                            typed_config:
+                              "@type": type.googleapis.com/envoy.extensions.http.injected_credentials.generic.v3.Generic
+                              credential:
+                                name: github
+                                sds_config:
+                                  path_config_source:
+                                    path: /etc/envoy/sds/github.yaml
+                                    watched_directory:
+                                      path: /etc/envoy/sds
+                  - &router
+                    name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        - name: artifactory
+          filter_chain_match:
+            server_names: ["eu.artifactory.swg-devops.com"]
+          transport_socket: *intercept_tls
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: artifactory
+                codec_type: AUTO
+                route_config:
+                  virtual_hosts:
+                    - name: artifactory
+                      domains: ["*"]
+                      request_headers_to_remove: ["x-sh-swap"]
+                      routes:
+                        - match:
+                            prefix: "/"
+                          route:
+                            cluster: artifactory
+                            timeout: 0s
+                          metadata:
+                            filter_metadata:
+                              envoy.filters.http.lua:
+                                placeholder: sh-placeholder-artifactory
+                http_filters:
+                  - *swap_lua
+                  - name: credential-injector-if-marked
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher
+                      xds_matcher: *skip_unless_marked
+                      extension_config:
+                        name: envoy.filters.http.credential_injector
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
+                          overwrite: true
+                          credential:
+                            name: envoy.http.injected_credentials.generic
+                            typed_config:
+                              "@type": type.googleapis.com/envoy.extensions.http.injected_credentials.generic.v3.Generic
+                              credential:
+                                name: artifactory
+                                sds_config:
+                                  path_config_source:
+                                    path: /etc/envoy/sds/artifactory.yaml
+                                    watched_directory:
+                                      path: /etc/envoy/sds
+                  - *router
+      # Everything else: untouched TCP to where the client was going.
+      default_filter_chain:
+        name: passthrough
+        filters:
+          - name: envoy.filters.network.tcp_proxy
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+              stat_prefix: passthrough
+              cluster: passthrough
+  clusters:
+    - name: github
+      type: STRICT_DNS
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: github
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: github.ibm.com
+                      port_value: 443
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: github.ibm.com
+          common_tls_context:
+            validation_context:
+              trusted_ca:
+                filename: /etc/envoy/certs/upstream-ca.crt
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher:
+                    exact: github.ibm.com
+    - name: artifactory
+      type: STRICT_DNS
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: artifactory
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: eu.artifactory.swg-devops.com
+                      port_value: 443
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: eu.artifactory.swg-devops.com
+          common_tls_context:
+            validation_context:
+              trusted_ca:
+                filename: /etc/envoy/certs/upstream-ca.crt
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher:
+                    exact: eu.artifactory.swg-devops.com
+    - name: passthrough
+      type: ORIGINAL_DST
+      lb_policy: CLUSTER_PROVIDED
+      connect_timeout: 5s

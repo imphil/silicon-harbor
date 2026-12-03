@@ -22,6 +22,7 @@ credentials
 
 spikes/carbon-svelte5
 spikes/packaging
+spikes/credential-sidecar
 ```
 
 The project plan, milestones and open questions are in
