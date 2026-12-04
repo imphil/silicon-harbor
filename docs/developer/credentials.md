@@ -155,18 +155,25 @@ state; the environment's page shows a notice when it needs attention (an error, 
 
 ## IBM Cloud (icr.io)
 
-docker-credential-icr holds the IBM Cloud login Docker uses for icr.io images (environment images, the volume-clone
-helper). It stores the token in the OS password store, refreshes it, and opens the IBM Cloud login in the browser
-when it has no valid one.
+docker-credential-icr holds the IBM Cloud login Docker uses for icr.io container images (environment images, the
+volume-clone helper). It stores the token in the OS password store and refreshes it. Its `get` (what Docker calls)
+opens the IBM Cloud login in the browser when it has no valid token.
 
-- **Check:** Silicon Harbor asks the helper like Docker does (`docker-credential-icr get`, `icr.io` on stdin). A
-  stored or refreshed token answers within seconds. Otherwise the pane shows "Log in to IBM Cloud in the browser
-  window that opened" with Cancel, so the login comes there and not in the middle of creating an environment.
-  It stops waiting after 10 minutes.
-- **Account:** read from the token (an IAM JWT: `email`, `name`; not verified, only shown). The answer is never
-  logged or passed on.
-- **When:** with the other credentials, when the pane opens (and the last check is over 10 minutes old) or on
-  "Check again". Never in the background: that could open a browser unexpectedly.
+- **Check:** `docker-credential-icr check` (0.2.0 and later; `icr.io` on stdin). It answers from the stored or
+  refreshed token and never opens the browser: exit 0 with `{"ServerURL", "Email", "Name"}` (from the token; the
+  token itself is never printed), exit 3 when a sign-in is needed, exit 1 for anything else (for example offline).
+  A login is only removed when IAM rejects its refresh token, so a check while offline keeps it.
+- **Sign in:** only when the user clicks "Sign in" in the pane: `docker-credential-icr get --show`, which opens the
+  IBM Cloud login. The pane shows "Sign in to IBM Cloud in the browser window that opened" with Cancel; after 10
+  minutes it stops waiting. Its answer holds the token and is not read; a `check` afterwards gets the account.
+- **A login started by a pull:** parallel `get`s share one login (a lock file of the helper); while one waits in the
+  browser, `check` exits 4 and the pane shows "A sign-in to IBM Cloud is waiting in your browser." with "Show
+  sign-in page". That runs `get --show`, which opens the waiting login's page again right away instead of a second
+  login. A closed tab comes back the same way, also when the user just runs the pull again.
+- **Too old:** a helper without `check` (before 0.2.0) shows "needs an update" in the pane and an "Update" fix
+  under This computer, which installs the pinned release.
+- **When:** checks run with the other credentials, when the pane opens (and the last check is over 10 minutes old)
+  or on "Check again". The login in the browser only ever starts from the user's click.
 
 ## How current the states are
 

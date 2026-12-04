@@ -243,8 +243,8 @@ export interface ArtifactoryCredential {
 }
 
 /**
- * The IBM Cloud login of docker-credential-icr (images from icr.io). The
- * helper keeps and refreshes the token itself; without a valid one, asking it
+ * The IBM Cloud login of docker-credential-icr (container images from
+ * icr.io). The helper keeps and refreshes the token itself; only signing in
  * opens the IBM Cloud login in the browser.
  */
 export interface IbmCloudCredential {
@@ -254,6 +254,10 @@ export interface IbmCloudCredential {
     | "ok"
     /** docker-credential-icr is not installed (see "This computer"). */
     | "no-helper"
+    /** docker-credential-icr is too old for Silicon Harbor (see "This computer"). */
+    | "outdated"
+    /** A login started elsewhere (a container image download) waits in the browser. */
+    | "waiting"
     | "signed-out"
     /** Could not be checked (offline, helper failed). */
     | "unknown"
@@ -326,13 +330,19 @@ export interface SiliconHarborApi {
   getCredentials(): Promise<CredentialsStatus>
   /**
    * Checks again: asks github.ibm.com and Artifactory whether the sign-ins
-   * work. Also asks docker-credential-icr, which may open the IBM Cloud
-   * login; that result arrives via onCredentialsChanged.
+   * work, and docker-credential-icr for a stored or refreshed token (never
+   * its login; that result arrives via onCredentialsChanged).
    */
   checkCredentials(): Promise<CredentialsStatus>
   /** Starts the GitHub CLI browser sign-in; resolves when it finished or failed. */
   signInGitHub(): Promise<void>
   cancelGitHubSignIn(): Promise<void>
+  /**
+   * Opens the IBM Cloud login of docker-credential-icr in the browser (or the
+   * one already waiting there); resolves when it finished, failed or was
+   * cancelled.
+   */
+  signInIbmCloud(): Promise<void>
   /** Stops waiting for the IBM Cloud login in the browser. */
   cancelIbmCloudSignIn(): Promise<void>
   /** Stores the w3id and token in Devsy's secret store and checks the token. */
@@ -370,6 +380,7 @@ export const IpcChannel = {
   credCheck: "cred:check",
   credGitHubSignIn: "cred:github-sign-in",
   credGitHubCancel: "cred:github-cancel",
+  credIbmCloudSignIn: "cred:ibmcloud-sign-in",
   credIbmCloudCancel: "cred:ibmcloud-cancel",
   credArtifactorySave: "cred:artifactory-save",
   credArtifactoryRemove: "cred:artifactory-remove",

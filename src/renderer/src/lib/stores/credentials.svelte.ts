@@ -57,6 +57,12 @@ export class CredentialStore {
     )
   }
 
+  signInIbmCloud() {
+    return attempt("Could not sign in to IBM Cloud", () =>
+      this.api().signInIbmCloud(),
+    )
+  }
+
   cancelIbmCloudSignIn() {
     return attempt("Could not stop the IBM Cloud sign-in", () =>
       this.api().cancelIbmCloudSignIn(),

@@ -944,16 +944,18 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
         ...c,
         checkedAt,
       })
-      if (credentials.ibmCloud.state !== "ok") void mockIbmCloudLogin()
       return setCredentials({
         ...credentials,
         github: stamp(credentials.github),
         artifactory: stamp(credentials.artifactory),
-        ibmCloud:
-          credentials.ibmCloud.state === "ok"
-            ? stamp(credentials.ibmCloud)
-            : credentials.ibmCloud,
+        ibmCloud: credentials.ibmCloud.signingIn
+          ? credentials.ibmCloud
+          : stamp(credentials.ibmCloud),
       })
+    },
+
+    async signInIbmCloud() {
+      if (credentials.ibmCloud.state !== "ok") await mockIbmCloudLogin()
     },
 
     async cancelIbmCloudSignIn() {

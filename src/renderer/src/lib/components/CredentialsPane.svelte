@@ -43,9 +43,9 @@ function githubIcon(g: GitHubCredential): RequirementStatus["state"] {
 }
 
 function ibmCloudIcon(c: IbmCloudCredential): RequirementStatus["state"] {
-  if (c.signingIn) return "working"
+  if (c.signingIn || c.state === "waiting") return "working"
   if (c.state === "ok") return "ok"
-  return c.state === "unknown" ? "warn" : "missing"
+  return c.state === "unknown" || c.state === "outdated" ? "warn" : "missing"
 }
 
 function artifactoryIcon(a: ArtifactoryCredential): RequirementStatus["state"] {
@@ -265,16 +265,16 @@ function cancelEdit(): void {
               </Button>
             </div>
           </div>
-        {:else if ibmCloud.state === "no-helper"}
+        {:else if ibmCloud.state === "no-helper" || ibmCloud.state === "outdated"}
           <div class="sh-buttons">
             <Button kind="tertiary" size="small" href="#/settings/computer">
-              Install on This computer
+              {ibmCloud.state === "outdated" ? "Update" : "Install"} on This computer
             </Button>
           </div>
         {:else if ibmCloud.state !== "ok"}
           <div class="sh-buttons">
-            <Button kind="primary" size="small" on:click={() => credentials.check()}>
-              Sign in
+            <Button kind="primary" size="small" on:click={() => credentials.signInIbmCloud()}>
+              {ibmCloud.state === "waiting" ? "Show sign-in page" : "Sign in"}
             </Button>
           </div>
         {/if}

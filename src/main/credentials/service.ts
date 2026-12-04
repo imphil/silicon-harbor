@@ -24,7 +24,14 @@ import {
   type GitHubSignIn,
   ghSignedIn,
 } from "./github"
-import { findIcrHelper, ICR_REGISTRY, type IcrGet, icrGet } from "./ibmcloud"
+import {
+  findIcrHelper,
+  ICR_REGISTRY,
+  type IcrGetResult,
+  type IcrRun,
+  icrCheck,
+  icrGet,
+} from "./ibmcloud"
 import { ensureMarker, MARKER_SPEC } from "./managed"
 import type { Sidecars } from "./sidecar"
 
@@ -118,7 +125,8 @@ export class CredentialService {
   private checking: Promise<CredentialsStatus> | null = null
   /** When the last full check finished (ms), 0 before the first. */
   private lastCheck = 0
-  private icr: IcrGet | undefined
+  private icr: IcrRun<IcrGetResult> | undefined
+  private ibmCloudRun: Promise<void> | null = null
   /** Environments whose quiet `up` is still due (busy or failed before). */
   private pendingUp = new Set<string>()
   private ticking: Promise<void> | null = null
@@ -153,13 +161,13 @@ export class CredentialService {
   }
 
   /**
-   * Runs all checks; concurrent callers share one run. The IBM Cloud check
-   * may wait for a login in the browser, so it is not awaited: its result
-   * arrives as a change.
+   * Runs all checks; concurrent callers share one run. None opens a browser:
+   * the IBM Cloud check only asks for a stored or refreshed token (it is not
+   * awaited; its result arrives as a change).
    */
   check(): Promise<CredentialsStatus> {
     this.checking ??= (async () => {
-      void this.checkIbmCloud()
+      void this.checkIbmCloud(false)
       await Promise.all([this.checkGitHub(), this.checkArtifactory()])
       this.lastCheck = this.now()
       return this.current()
@@ -167,6 +175,16 @@ export class CredentialService {
       this.checking = null
     })
     return this.checking
+  }
+
+  /**
+   * The IBM Cloud login in the browser, which only the user starts. Waits
+   * for a check still running; signed in by then, nothing more happens.
+   */
+  async signInIbmCloud(): Promise<void> {
+    await this.ibmCloudRun
+    if (this.ibmCloud.state === "ok") return
+    await this.checkIbmCloud(true)
   }
 
   /** Stops waiting for the IBM Cloud login (the helper is stopped). */
@@ -395,67 +413,86 @@ export class CredentialService {
   }
 
   /**
-   * Asks docker-credential-icr for an icr.io token, as Docker does: it
-   * answers from its store, refreshes, or opens the IBM Cloud login.
+   * Asks docker-credential-icr whether it has a valid token (`check`, never
+   * a browser). With `signIn` it first runs `get`, which opens the IBM Cloud
+   * login when needed. One run at a time.
    */
-  private async checkIbmCloud(): Promise<void> {
-    if (this.icr) return
-    const base = { registry: ICR_REGISTRY }
+  private checkIbmCloud(signIn: boolean): Promise<void> {
+    this.ibmCloudRun ??= this.runIbmCloud(signIn).finally(() => {
+      this.ibmCloudRun = null
+    })
+    return this.ibmCloudRun
+  }
+
+  private async runIbmCloud(signIn: boolean): Promise<void> {
     const helper = await findIcrHelper(this.deps.host, this.deps.binDir)
     if (!helper) {
-      this.ibmCloud = {
-        ...base,
+      this.setIbmCloud({
         state: "no-helper",
         detail:
           "The IBM Cloud sign-in helper isn't installed. Install it under This computer.",
-        checkedAt: this.stamp(),
-      }
-      this.emit()
+      })
       return
     }
-    const run = icrGet(this.deps.host, helper)
-    this.icr = run
-    // A stored or refreshed token answers within seconds; after that the
-    // helper waits for the login in the browser.
-    const waiting = setTimeout(() => {
+    if (signIn) {
+      const run = icrGet(this.deps.host, helper)
+      this.icr = run
       this.ibmCloud = { ...this.ibmCloud, signingIn: true }
       this.emit()
-    }, 3_000)
-    const result = await run.done
-    clearTimeout(waiting)
-    this.icr = undefined
+      const result = await run.done
+      this.icr = undefined
+      if (result.kind === "cancelled") {
+        this.setIbmCloud({
+          state: "signed-out",
+          detail: "Not signed in: the sign-in was cancelled.",
+        })
+        return
+      }
+      if (result.kind === "failed") {
+        this.setIbmCloud({ state: "unknown", detail: result.detail })
+        return
+      }
+    }
+    const result = await icrCheck(this.deps.host, helper)
     switch (result.kind) {
       case "ok": {
         const who = result.email ?? result.name
-        this.ibmCloud = {
-          ...base,
+        this.setIbmCloud({
           state: "ok",
           detail: who ? `Signed in as ${who}.` : "Signed in.",
           account: {
             ...(result.email ? { email: result.email } : {}),
             ...(result.name ? { name: result.name } : {}),
           },
-          checkedAt: this.stamp(),
-        }
+        })
         break
       }
-      case "cancelled":
-        this.ibmCloud = {
-          ...base,
-          state: "signed-out",
-          detail: "Not signed in: the sign-in was cancelled.",
-          checkedAt: this.stamp(),
-        }
+      case "signed-out":
+        this.setIbmCloud({ state: "signed-out", detail: "Not signed in." })
+        break
+      case "waiting":
+        this.setIbmCloud({
+          state: "waiting",
+          detail: "A sign-in to IBM Cloud is waiting in your browser.",
+        })
+        break
+      case "outdated":
+        this.setIbmCloud({
+          state: "outdated",
+          detail:
+            "The IBM Cloud sign-in helper needs an update. Update it under This computer.",
+        })
         break
       case "failed":
-        this.ibmCloud = {
-          ...base,
-          state: "unknown",
-          detail: result.detail,
-          checkedAt: this.stamp(),
-        }
+        this.setIbmCloud({ state: "unknown", detail: result.detail })
         break
     }
+  }
+
+  private setIbmCloud(
+    next: Omit<IbmCloudCredential, "registry" | "checkedAt">,
+  ): void {
+    this.ibmCloud = { registry: ICR_REGISTRY, ...next, checkedAt: this.stamp() }
     this.deps.log?.(`credentials: IBM Cloud ${this.ibmCloud.state}`)
     this.emit()
   }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-20",
+  "updated": "2026-12-04",
   "items": {
     "rancher-desktop": {
       "name": "Rancher Desktop",
@@ -79,34 +79,34 @@
     },
     "docker-credential-icr": {
       "name": "docker-credential-icr",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "homepage": "https://github.com/imphil/docker-credential-icr",
       "assets": {
         "darwin-arm64": {
           "kind": "binary",
-          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.1.0/docker-credential-icr-0.1.0-aarch64-apple-darwin.tar.gz",
-          "sha256": "120826bb6f8b946dd124797c6add1f09ee687a10cc4f588429dff63ec12c704d",
+          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.2.0/docker-credential-icr-0.2.0-aarch64-apple-darwin.tar.gz",
+          "sha256": "03b0805520e1920d60c32691fbd21b8c940a63c1a0f413d8f21286abb9c70f50",
           "archive": "tar.gz",
           "member": "docker-credential-icr"
         },
         "darwin-x64": {
           "kind": "binary",
-          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.1.0/docker-credential-icr-0.1.0-x86_64-apple-darwin.tar.gz",
-          "sha256": "55eeaeacbbf24785ed046150c9e2280e990673b2a3ca47951a62d9800d05e272",
+          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.2.0/docker-credential-icr-0.2.0-x86_64-apple-darwin.tar.gz",
+          "sha256": "8b3689a3e8e79a87058c92c69a78f6e16c86569ff01eef7bec5b01d3a357aace",
           "archive": "tar.gz",
           "member": "docker-credential-icr"
         },
         "win32-x64": {
           "kind": "binary",
-          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.1.0/docker-credential-icr-0.1.0-x86_64-pc-windows-msvc.zip",
-          "sha256": "1084a7b563e2382a948db50a00948fd93c9db39b388e1e06f6049e9c8e19686d",
+          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.2.0/docker-credential-icr-0.2.0-x86_64-pc-windows-msvc.zip",
+          "sha256": "73db810b0352c592d5614f6583bf62c495a51206d8bd42311947620ac02bb84e",
           "archive": "zip",
           "member": "docker-credential-icr.exe"
         },
         "linux-x64": {
           "kind": "binary",
-          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.1.0/docker-credential-icr-0.1.0-x86_64-unknown-linux-gnu.tar.gz",
-          "sha256": "d5f896d990c87b3057d43debef614c36f253be255da034a21443d4c73217336e",
+          "url": "https://github.com/imphil/docker-credential-icr/releases/download/v0.2.0/docker-credential-icr-0.2.0-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "c5bf8049f3c454d9e6437382a0051333b2e1aa4e5d2f6637afc31cfec29487c8",
           "archive": "tar.gz",
           "member": "docker-credential-icr"
         }

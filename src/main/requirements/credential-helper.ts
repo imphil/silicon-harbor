@@ -1,4 +1,5 @@
 import type { RequirementStatus } from "../../shared/api"
+import { ICR_MIN_VERSION } from "../credentials/ibmcloud"
 import { findAsset } from "../installers/manifest"
 import {
   dockerConfigPath,
@@ -10,6 +11,7 @@ import {
   firstVersion,
   type Requirement,
   type RequirementContext,
+  versionAtLeast,
 } from "./types"
 import { joinFor, userBinDirNeedsElevation } from "./user-bin"
 
@@ -32,26 +34,25 @@ async function findHelper(ctx: RequirementContext): Promise<string | null> {
 
 type State =
   | { kind: "missing"; installable: boolean }
+  /** Older than ICR_MIN_VERSION (no `check`, see credentials/ibmcloud.ts). */
+  | { kind: "outdated"; installable: boolean; version: string }
   | { kind: "not-configured"; version?: string }
   | { kind: "config-unreadable"; error: string; version?: string }
   | { kind: "ok"; version?: string }
 
 async function diagnose(ctx: RequirementContext): Promise<State> {
   const { host } = ctx
+  const installable = () =>
+    findAsset(ctx.manifest, "docker-credential-icr", host.platform, host.arch)
+      .ok
   const helper = await findHelper(ctx)
-  if (!helper) {
-    const lookup = findAsset(
-      ctx.manifest,
-      "docker-credential-icr",
-      host.platform,
-      host.arch,
-    )
-    return { kind: "missing", installable: lookup.ok }
-  }
+  if (!helper) return { kind: "missing", installable: installable() }
   // clap: `--version` prints "docker-credential-icr 0.1.0"; there is no
   // `version` subcommand.
   const res = await host.run(helper, ["--version"], { timeoutMs: 10_000 })
   const version = res.code === 0 ? firstVersion(res.stdout) : undefined
+  if (version && !versionAtLeast(version, ICR_MIN_VERSION))
+    return { kind: "outdated", installable: installable(), version }
 
   const read = parseDockerConfig(
     await host.readText(dockerConfigPath(host.env, host.homeDir)),
@@ -160,6 +161,21 @@ export const credentialHelper: Requirement = {
               detail:
                 "Not installed. Signs in to icr.io with your IBM Cloud login. It cannot be installed automatically yet: put docker-credential-icr on your PATH, then check again.",
             }
+      case "outdated":
+        return state.installable
+          ? {
+              ...base,
+              state: "warn",
+              version: state.version,
+              detail: `Version ${state.version} is too old: Silicon Harbor needs ${ICR_MIN_VERSION} or later.`,
+              fix: { label: "Update" },
+            }
+          : {
+              ...base,
+              state: "warn",
+              version: state.version,
+              detail: `Version ${state.version} is too old: Silicon Harbor needs ${ICR_MIN_VERSION} or later. Put a newer docker-credential-icr on your PATH, then check again.`,
+            }
       case "not-configured":
         return {
           ...base,
@@ -187,7 +203,9 @@ export const credentialHelper: Requirement = {
 
   async fix(ctx) {
     const { host } = ctx
-    if (!(await findHelper(ctx))) await installHelper(ctx)
+    const state = await diagnose(ctx)
+    if (state.kind === "missing" || state.kind === "outdated")
+      await installHelper(ctx)
 
     const path = dockerConfigPath(host.env, host.homeDir)
     const text = await host.readText(path)

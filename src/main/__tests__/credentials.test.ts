@@ -12,9 +12,10 @@ import {
   parseSignInLine,
 } from "../credentials/github"
 import {
-  accountFromCredentials,
   ICR_REGISTRY,
+  icrCheck,
   icrGet,
+  parseAccount,
 } from "../credentials/ibmcloud"
 import {
   ARTIFACTORY_PLACEHOLDER,
@@ -30,16 +31,9 @@ const GH = "/usr/bin/gh"
 const BIN_DIR = "/home/dev/.local/bin"
 const ICR = `${BIN_DIR}/docker-credential-icr`
 
-/** A credential helper answer with an IAM-like JWT (unsigned, test only). */
-function icrAnswer(claims: Record<string, unknown>): string {
-  const part = (o: unknown) =>
-    Buffer.from(JSON.stringify(o)).toString("base64url")
-  const jwt = `${part({ alg: "none" })}.${part(claims)}.sig`
-  return JSON.stringify({
-    ServerURL: "icr.io",
-    Username: "iambearer",
-    Secret: jwt,
-  })
+/** docker-credential-icr check's answer. */
+function icrAccount(fields: Record<string, string>): string {
+  return JSON.stringify({ ServerURL: "icr.io", ...fields })
 }
 const HOSTS = "/home/dev/.config/gh/hosts.yml"
 const SIGNED_IN = "github.ibm.com:\n    user: dev\n"
@@ -534,51 +528,88 @@ describe("credential service", () => {
 })
 
 describe("IBM Cloud (docker-credential-icr)", () => {
-  it("reads the account from the token, never more", () => {
+  const CHECK = `${ICR} check`
+  const GET = `${ICR} get --show`
+  const signedIn = (p: FakeProcess) => {
+    p.line(icrAccount({ Email: "dev@ibm.com", Name: "Dev" }), "stdout")
+    p.exit(0)
+  }
+  const signInNeeded = (p: FakeProcess) => {
+    p.line("Not signed in: 'get' opens the IBM Cloud login.")
+    p.exit(3)
+  }
+
+  it("reads the account from check's answer", () => {
     expect(
-      accountFromCredentials(
-        icrAnswer({ email: "dev@ibm.com", name: "Dev Eloper", exp: 1 }),
-      ),
-    ).toEqual({ email: "dev@ibm.com", name: "Dev Eloper" })
-    expect(accountFromCredentials('{"Secret":"opaque"}')).toEqual({})
-    expect(accountFromCredentials("not json")).toBeNull()
+      parseAccount(icrAccount({ Email: "dev@ibm.com", Name: "Dev" })),
+    ).toEqual({
+      email: "dev@ibm.com",
+      name: "Dev",
+    })
+    expect(parseAccount(icrAccount({}))).toEqual({})
+    expect(parseAccount("not json")).toBeNull()
   })
 
-  it("asks the helper for icr.io on stdin, like Docker", async () => {
+  it("checks with `check`, icr.io on stdin", async () => {
     const host = ghHost()
     let input: string | undefined
-    host.onStart[`${ICR} get`] = (p) => {
+    host.onStart[CHECK] = (p) => {
       input = p.input
-      p.line(icrAnswer({ email: "dev@ibm.com" }), "stdout")
-      p.exit(0)
+      signedIn(p)
     }
-    expect(await icrGet(host, ICR).done).toEqual({
+    expect(await icrCheck(host, ICR)).toEqual({
       kind: "ok",
       email: "dev@ibm.com",
+      name: "Dev",
     })
     expect(input).toBe(`${ICR_REGISTRY}\n`)
+    host.onStart[CHECK] = signInNeeded
+    expect(await icrCheck(host, ICR)).toEqual({ kind: "signed-out" })
+    host.onStart[CHECK] = (p) => {
+      p.line("Failed to refresh token: dns error")
+      p.exit(1)
+    }
+    expect(await icrCheck(host, ICR)).toEqual({
+      kind: "failed",
+      detail:
+        "docker-credential-icr failed: Failed to refresh token: dns error",
+    })
+    host.onStart[CHECK] = (p) => {
+      p.line("error: unrecognized subcommand 'check'")
+      p.exit(2)
+    }
+    expect(await icrCheck(host, ICR)).toEqual({ kind: "outdated" })
   })
 
-  it("reports the helper's error, and a cancelled login", async () => {
+  it("signs in with `get`, never reading its answer, and can be cancelled", async () => {
     const host = ghHost()
-    host.onStart[`${ICR} get`] = (p) => {
-      p.line("OAuth flow failed: access denied", "stderr")
+    host.onStart[GET] = (p) => {
+      p.line(
+        '{"ServerURL":"icr.io","Username":"iambearer","Secret":"tok"}',
+        "stdout",
+      )
+      p.exit(0)
+    }
+    expect(await icrGet(host, ICR).done).toEqual({ kind: "ok" })
+    host.onStart[GET] = (p) => {
+      p.line("OAuth flow failed: access denied")
       p.exit(1)
     }
     expect(await icrGet(host, ICR).done).toEqual({
       kind: "failed",
       detail: "docker-credential-icr failed: OAuth flow failed: access denied",
     })
-    host.onStart[`${ICR} get`] = () => {}
+    host.onStart[GET] = () => {}
     const run = icrGet(host, ICR)
     run.cancel()
     expect(await run.done).toEqual({ kind: "cancelled" })
   })
 
-  function withHelper(answer: (p: FakeProcess) => void) {
+  function withHelper(drivers: Record<string, (p: FakeProcess) => void>) {
     const host = ghHost()
     host.files[ICR] = ""
-    host.onStart[`${ICR} get`] = answer
+    for (const [command, driver] of Object.entries(drivers))
+      host.onStart[command === "get" ? GET : `${ICR} ${command}`] = driver
     const changes: CredentialsStatus[] = []
     const creds = new CredentialService({
       host,
@@ -593,12 +624,9 @@ describe("IBM Cloud (docker-credential-icr)", () => {
     return { host, creds, changes }
   }
 
-  it("checks the login with the other credentials, without waiting for it", async () => {
-    const { creds, changes } = withHelper((p) => {
-      setTimeout(() => {
-        p.line(icrAnswer({ email: "dev@ibm.com", name: "Dev" }), "stdout")
-        p.exit(0)
-      }, 20)
+  it("checks with the other credentials, without waiting for it", async () => {
+    const { creds, changes } = withHelper({
+      check: (p) => setTimeout(() => signedIn(p), 20),
     })
     const first = await creds.check()
     expect(first.ibmCloud.state).toBe("unknown")
@@ -611,23 +639,103 @@ describe("IBM Cloud (docker-credential-icr)", () => {
     )
   })
 
-  it("shows when the helper waits for the login in the browser, and can stop it", async () => {
-    vi.useFakeTimers()
-    try {
-      const { creds, changes } = withHelper(() => {})
-      await creds.check()
-      await vi.advanceTimersByTimeAsync(3_500)
-      expect(changes.at(-1)?.ibmCloud.signingIn).toBe(true)
-      creds.cancelIbmCloudSignIn()
-      await vi.advanceTimersByTimeAsync(10)
+  it("never runs `get` on a check: only the user's sign-in does", async () => {
+    let signedInNow = false
+    const { host, creds, changes } = withHelper({
+      check: (p) => (signedInNow ? signedIn(p) : signInNeeded(p)),
+      get: (p) => {
+        signedInNow = true
+        p.exit(0)
+      },
+    })
+    await creds.check()
+    await vi.waitFor(() =>
       expect(changes.at(-1)?.ibmCloud).toMatchObject({
         state: "signed-out",
-        detail: "Not signed in: the sign-in was cancelled.",
-      })
-      expect(changes.at(-1)?.ibmCloud.signingIn).toBeUndefined()
-    } finally {
-      vi.useRealTimers()
-    }
+        detail: "Not signed in.",
+      }),
+    )
+    expect(host.starts).toEqual([CHECK])
+
+    await creds.signInIbmCloud()
+    expect(changes.some((c) => c.ibmCloud.signingIn)).toBe(true)
+    expect(changes.at(-1)?.ibmCloud).toMatchObject({
+      state: "ok",
+      detail: "Signed in as dev@ibm.com.",
+    })
+    expect(changes.at(-1)?.ibmCloud.signingIn).toBeUndefined()
+    expect(host.starts).toEqual([CHECK, GET, CHECK])
+  })
+
+  it("signs in after a check still running, and not when that one is fine", async () => {
+    const { host, creds } = withHelper({
+      check: (p) => setTimeout(() => signedIn(p), 20),
+    })
+    void creds.check()
+    await creds.signInIbmCloud()
+    expect(host.starts).toEqual([CHECK])
+    expect(creds.current().ibmCloud.state).toBe("ok")
+  })
+
+  it("stops waiting for the login in the browser when cancelled", async () => {
+    const { creds, changes } = withHelper({
+      get: () => {},
+      check: signInNeeded,
+    })
+    const signIn = creds.signInIbmCloud()
+    await vi.waitFor(() =>
+      expect(changes.at(-1)?.ibmCloud.signingIn).toBe(true),
+    )
+    creds.cancelIbmCloudSignIn()
+    await signIn
+    expect(changes.at(-1)?.ibmCloud).toMatchObject({
+      state: "signed-out",
+      detail: "Not signed in: the sign-in was cancelled.",
+    })
+    expect(changes.at(-1)?.ibmCloud.signingIn).toBeUndefined()
+  })
+
+  it("shows a login that a container image download waits for, and opens it", async () => {
+    let waiting = true
+    const { host, creds, changes } = withHelper({
+      check: (p) => {
+        if (waiting) {
+          p.line("An IBM Cloud sign-in is waiting in your browser")
+          p.exit(4)
+        } else signedIn(p)
+      },
+      get: (p) => {
+        waiting = false
+        p.exit(0)
+      },
+    })
+    await creds.check()
+    await vi.waitFor(() =>
+      expect(changes.at(-1)?.ibmCloud).toMatchObject({
+        state: "waiting",
+        detail: "A sign-in to IBM Cloud is waiting in your browser.",
+      }),
+    )
+    await creds.signInIbmCloud()
+    expect(changes.at(-1)?.ibmCloud.state).toBe("ok")
+    expect(host.starts).toEqual([CHECK, GET, CHECK])
+  })
+
+  it("asks for an update of a helper without `check`", async () => {
+    const { creds, changes } = withHelper({
+      check: (p) => {
+        p.line("error: unrecognized subcommand 'check'")
+        p.exit(2)
+      },
+    })
+    await creds.check()
+    await vi.waitFor(() =>
+      expect(changes.at(-1)?.ibmCloud).toMatchObject({
+        state: "outdated",
+        detail:
+          "The IBM Cloud sign-in helper needs an update. Update it under This computer.",
+      }),
+    )
   })
 
   it("points to This computer when the helper is missing", async () => {

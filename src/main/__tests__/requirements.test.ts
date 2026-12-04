@@ -1,5 +1,7 @@
 // @vitest-environment node
+
 import { describe, expect, it } from "vitest"
+import { ICR_MIN_VERSION } from "../credentials/ibmcloud"
 import { loadManifest, ManifestSchema } from "../installers/manifest"
 import { linuxDocker, rancherDesktop } from "../requirements/container-engine"
 import { credentialHelper } from "../requirements/credential-helper"
@@ -12,6 +14,7 @@ import {
 import { gitCredentials } from "../requirements/git-credentials"
 import { BOB_DOWNLOAD_URL, ide } from "../requirements/ide"
 import { requirementsFor } from "../requirements/registry"
+import { versionAtLeast } from "../requirements/types"
 import { userBinDir } from "../requirements/user-bin"
 import { parseWslVersion, wsl } from "../requirements/wsl"
 import { xquartz } from "../requirements/xquartz"
@@ -402,6 +405,16 @@ describe("docker config", () => {
   })
 })
 
+describe("versionAtLeast", () => {
+  it("compares dotted versions numerically", () => {
+    expect(versionAtLeast("0.2.0", "0.2.0")).toBe(true)
+    expect(versionAtLeast("0.10.0", "0.9.1")).toBe(true)
+    expect(versionAtLeast("1.0", "0.2.0")).toBe(true)
+    expect(versionAtLeast("0.1.0", "0.2.0")).toBe(false)
+    expect(versionAtLeast("0.2", "0.2.1")).toBe(false)
+  })
+})
+
 describe("credential helper", () => {
   const config = "/home/dev/.docker/config.json"
   const binDir = "/home/dev/.silicon-harbor/bin"
@@ -569,7 +582,7 @@ describe("credential helper", () => {
       path: { "docker-credential-icr": "/usr/local/bin/docker-credential-icr" },
       commands: {
         "/usr/local/bin/docker-credential-icr --version": ok(
-          "docker-credential-icr 0.1.0\n",
+          "docker-credential-icr 0.2.0\n",
         ),
       },
     })
@@ -584,9 +597,37 @@ describe("credential helper", () => {
     expect(host.writes.map((w) => w.path)).toEqual([config])
     expect(await credentialHelper.check(ctx)).toMatchObject({
       state: "ok",
-      version: "0.1.0",
+      version: "0.2.0",
       detail: "Signs in to icr.io with your IBM Cloud login.",
     })
+  })
+
+  it("pins a release new enough for Silicon Harbor", () => {
+    const pinned = loadManifest().items["docker-credential-icr"]?.version
+    expect(pinned && versionAtLeast(pinned, ICR_MIN_VERSION)).toBe(true)
+  })
+
+  it("updates a helper too old for Silicon Harbor (no `check`)", async () => {
+    const helper = `${binDir}/docker-credential-icr`
+    const host = new FakeHost({
+      platform: "linux",
+      path: { "docker-credential-icr": helper },
+      files: { [config]: '{"credHelpers":{"icr.io":"icr"}}\n' },
+      commands: {
+        [`${helper} --version`]: ok("docker-credential-icr 0.1.0\n"),
+      },
+    })
+    const ctx = fakeContext(host, { manifest: installable })
+    expect(await credentialHelper.check(ctx)).toMatchObject({
+      state: "warn",
+      version: "0.1.0",
+      detail: "Version 0.1.0 is too old: Silicon Harbor needs 0.2.0 or later.",
+      fix: { label: "Update" },
+    })
+    await credentialHelper.fix?.(ctx)
+    expect(ctx.installs).toEqual([
+      { id: "docker-credential-icr", binaryDest: helper },
+    ])
   })
 
   it("never overwrites an unreadable config", async () => {

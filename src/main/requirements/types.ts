@@ -55,6 +55,17 @@ export function firstVersion(text: string): string | undefined {
   return /\d+\.\d+(?:\.\d+)?/.exec(text)?.[0]
 }
 
+/** True when dotted version `v` is `min` or later ("0.10.0" > "0.9.1"). */
+export function versionAtLeast(v: string, min: string): boolean {
+  const a = v.split(".").map((n) => Number.parseInt(n, 10) || 0)
+  const b = min.split(".").map((n) => Number.parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0)
+    if (d !== 0) return d > 0
+  }
+  return true
+}
+
 export function firstLine(text: string): string {
   return text.trim().split(/\r?\n/)[0]?.trim() ?? ""
 }

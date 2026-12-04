@@ -15,10 +15,28 @@ let { state }: { state: RequirementStatus["state"] } = $props()
 {:else if state === "missing"}
   <ErrorFilled size={20} fill="#da1e28" title="Missing" />
 {:else}
-  <InlineLoading description="" iconDescription="Working" />
+  <span class="sh-icon-working">
+    <InlineLoading description="" iconDescription="Working" />
+  </span>
 {/if}
 
 <style>
+  /* As big as the other icons: Carbon's InlineLoading takes the full width. */
+  .sh-icon-working {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+  }
+  .sh-icon-working :global(.bx--inline-loading) {
+    width: auto;
+    min-height: 0;
+  }
+  .sh-icon-working :global(.bx--inline-loading__animation) {
+    margin: 0;
+  }
   /* The yellow warning triangle needs a dark mark for contrast. */
   :global(.sh-warn-icon path[data-icon-path="inner-path"]) {
     fill: #161616;
