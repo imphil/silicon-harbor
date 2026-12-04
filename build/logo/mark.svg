@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="512" height="512">
+  <title>Silicon Harbor</title>
+  <!-- App icon (Windows, Linux) and in-app mark. 32-unit grid: whole units stay sharp at 16, 32 and 48 px. -->
+  <rect width="32" height="32" rx="7" fill="#0f62fe"/><path d="M18 8H8V24H24V14" fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/><path d="M12 12H18L20 14V20H12Z" fill="#ffffff"/>
+</svg>

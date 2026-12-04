@@ -1,5 +1,10 @@
 # Silicon Harbor
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="build/logo/lockup-dark.svg">
+  <img src="build/logo/lockup.svg" alt="Silicon Harbor" width="273">
+</picture>
+
 Development environments for IBM chip developers: paste a Git URL, get a working
 environment open in IBM Bob, VS Code or VSCodium. Built on
 [Devsy](https://github.com/devsy-org/devsy), using the CLI from our fork

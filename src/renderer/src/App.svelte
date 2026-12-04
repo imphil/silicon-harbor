@@ -12,6 +12,7 @@ import CheckmarkFilled from "carbon-icons-svelte/lib/CheckmarkFilled.svelte"
 import Help from "carbon-icons-svelte/lib/Help.svelte"
 import WarningAltFilled from "carbon-icons-svelte/lib/WarningAltFilled.svelte"
 import Router, { router } from "svelte-spa-router"
+import AppMark from "./lib/components/AppMark.svelte"
 import Toasts from "./lib/components/Toasts.svelte"
 import { environments, requirements, settings } from "./lib/stores"
 import EnvironmentDetail from "./pages/EnvironmentDetail.svelte"
@@ -71,6 +72,9 @@ const healthTitle = $derived(
   platformName="Silicon Harbor"
   href="#/"
 >
+  <svelte:fragment slot="platform">
+    <AppMark />Silicon Harbor
+  </svelte:fragment>
   <svelte:fragment slot="skipToContent">
     <SkipToContent />
   </svelte:fragment>

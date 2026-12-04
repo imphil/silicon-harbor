@@ -38,7 +38,7 @@ No step compiles native code: there are no native Node modules, the Devsy CLI is
 | --------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Node 24 + npm   | everything   |                                                                                                                                                                                                                                                                                     |
 | rcodesign       | macOS        | static Linux binary from github.com/indygreg/apple-platform-rs releases (`apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz`, sha256 `dbe85ced…0002`, checked against the published `.sha256`). Path via `$RCODESIGN` or PATH; the hook fails with a clear message if missing. |
-| Wine (+ 32-bit) | Windows NSIS | electron-builder runs the 32-bit NSIS stub under Wine to produce the uninstaller. **Required even with `signAndEditExecutable: false`.**                                                                                                                                            |
+| Wine (+ 32-bit) | Windows NSIS | electron-builder runs the 32-bit NSIS stub under Wine to produce the uninstaller. **Required even with `signExecutable: false`.**                                                                                                                                                   |
 | rpmbuild        | Fedora RPM   | electron-builder uses its bundled fpm; `rpm` package provides rpmbuild.                                                                                                                                                                                                             |
 
 ## Caveats and findings
@@ -47,12 +47,18 @@ No step compiles native code: there are no native Node modules, the Devsy CLI is
   step for Windows in `electronuserland/builder:22-wine-10.26` (pinned by
   digest), because the ubuntu-24.04 runner's apt sources don't offer Wine.
   The installer builds there (verified 2026-11-19); locally, use the same image
-  or Wine from your distribution. Now that Wine is available anyway, `signAndEditExecutable` could be turned back
-  on to set the exe icon and version info (signing stays off).
-- **No exe metadata or icon on Windows** (`signAndEditExecutable: false`): the
-  exe shows Electron's default icon and version info.
-- **No app icons anywhere yet.** All three use Electron's default icon. Add
-  `build/icon.icns`, `build/icon.ico` and `build/icons/*.png`.
+  or Wine from your distribution.
+- **Exe icon and version info without Wine** (`signExecutable: false`):
+  electron-builder edits the exe's resources with resedit (JavaScript) and only
+  skips signing (verified 2026-12-04: all seven icon sizes and the version info
+  in `Silicon Harbor.exe`). `signAndEditExecutable: false` would skip both.
+- **Icons and installer artwork** live in `build/`, rendered from the SVGs in
+  `build/logo/` by `scripts/make-icons.sh` (Inkscape, ImageMagick, Python):
+  `icon.icns` (macOS, on Apple's icon grid), `icon.ico` (exe, installer and
+  uninstaller; 24 px has its own drawing), `icons/` (Linux) and
+  `installerSidebar.bmp` / `installerHeader.bmp`, which replace NSIS's own
+  artwork on the installer pages. The Linux window icon is set in
+  `src/main/index.ts`; Windows and macOS take it from the app.
 - **macOS first launch:** an ad-hoc signed, quarantined app is blocked by
   Gatekeeper. Users must allow it once (System Settings → Privacy & Security →
   "Open Anyway", or `xattr -dr com.apple.quarantine "/Applications/Silicon Harbor.app"`).

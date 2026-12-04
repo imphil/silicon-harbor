@@ -9,6 +9,7 @@ import {
   powerMonitor,
   shell,
 } from "electron"
+import windowIcon from "../../build/icons/256x256.png?asset"
 import { type AppInfo, IpcChannel } from "../shared/api.js"
 import {
   ArtifactoryApi,
@@ -264,6 +265,8 @@ function createWindow(): void {
     minHeight: 640,
     show: false,
     title: "Silicon Harbor",
+    // Windows and macOS take the window icon from the app; Linux needs it here.
+    ...(process.platform === "linux" ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,

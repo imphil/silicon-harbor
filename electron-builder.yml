@@ -5,6 +5,10 @@ copyright: Copyright © 2026 IBM
 
 directories:
   output: release
+  # Icons and installer artwork, rendered from build/logo/ by
+  # scripts/make-icons.sh: icon.icns (macOS), icon.ico (Windows app,
+  # installer and uninstaller), icons/ (Linux), installerSidebar.bmp and
+  # installerHeader.bmp (installer pages; otherwise NSIS shows its own).
   buildResources: build
 
 files:
@@ -40,9 +44,10 @@ win:
     - target: nsis
       arch:
         - x64
-  # Editing the .exe (icon, version info) and signing need Wine/osslsigncode
-  # on Linux. Skipped until we have an IBM signing service.
-  signAndEditExecutable: false
+  # Sets the .exe icon and version info (electron-builder edits them in
+  # JavaScript, no Wine), but does not sign: signing needs osslsigncode and a
+  # certificate. Skipped until we have an IBM signing service.
+  signExecutable: false
 
 nsis:
   oneClick: false
@@ -51,6 +56,7 @@ nsis:
 
 linux:
   category: Development
+  icon: build/icons
   artifactName: SiliconHarbor_linux_${arch}.${ext}
   maintainer: Silicon Harbor maintainers
   vendor: IBM

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 57" width="150" height="57">
+  <title>Silicon Harbor</title>
+  <!-- Installer page header (NSIS, 150x57, shown at the right). -->
+  <rect width="150" height="57" fill="#ffffff"/><g transform="translate(104 10.5) scale(1.125)"><rect width="32" height="32" rx="7" fill="#0f62fe"/><path d="M18 8H8V24H24V14" fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/><path d="M12 12H18L20 14V20H12Z" fill="#ffffff"/></g>
+</svg>
