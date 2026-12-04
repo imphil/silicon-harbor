@@ -87,7 +87,7 @@ issued for another host.
   and the error shows in the pane.
 - Devsy's own forwarding is off (`SSH_INJECT_GIT_CREDENTIALS`, `SSH_INJECT_GITHUB_CREDENTIALS`,
   `SSH_INJECT_DOCKER_CREDENTIALS` set to false on the Silicon Harbor context): it would put host tokens back into
-  environments.
+  environments. `initializeCommand` keeps this computer's Docker logins either way (see below).
 
 ## github.ibm.com
 
@@ -200,6 +200,11 @@ Silicon Harbor runs every `up` with `--wait-for postStartCommand` (Devsy fork, v
 the sidecars, credentials no longer depend on a connection to this computer: Git, gh and other tools reach
 github.ibm.com and Artifactory in every hook, `postAttachCommand` included, and in background jobs. The files in
 `/run/secrets` are written before the hooks run.
+
+`initializeCommand` runs on this computer, as the spec says: on Linux directly, on Windows and macOS in the
+volume-clone helper container, which stands in for the host. There it uses this computer's Docker logins (fork,
+phw.14), so a `docker pull` from icr.io works as it does in a terminal; the dev container gets none of them.
+Before phw.14, `SSH_INJECT_DOCKER_CREDENTIALS=false` also took them from the helper: "no basic auth credentials".
 
 ### What the environment sees of /run/secrets (verified 2026-11-20, Linux, `--clone-into-volume`, Devsy phw.6)
 

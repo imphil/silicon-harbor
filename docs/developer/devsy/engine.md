@@ -104,7 +104,7 @@ boundary is slow.
   `test/fixtures/devsy/n-volume-clone-logs-follow`.
 - The helper container runs the nested `up`, including the repository's
   `initializeCommand` (there is no copy of the repository on the host to run
-  it on). Like VS Code's "Clone Repository in Container Volume", which does
+  it on), with this computer's Docker logins (fork, phw.14). Like VS Code's "Clone Repository in Container Volume", which does
   the same. Its image follows VS Code's recipe
   (`cmd/internal/agentworkspace/bootstrap.Dockerfile` in the fork):
   `mcr.microsoft.com/devcontainers/base` Alpine (bash, git; pinned by digest)

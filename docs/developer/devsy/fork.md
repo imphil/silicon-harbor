@@ -17,6 +17,7 @@ Silicon Harbor bundles the CLI of [imphil/devsy](https://github.com/imphil/devsy
 | phw.11 | Credential proxy (`--credential-proxy`, `workspace credential sync/status`): a per-workspace Envoy sidecar swaps placeholders for real credentials                                       |
 | phw.12 | Long secrets in the OS keyring stored in chunks (Windows Credential Manager and macOS Keychain take about 2 KB per entry)                                                                |
 | phw.13 | Windows: the credential proxy image recipe is embedded with LF (it was CRLF, so the holder could not start); a holder that stops right after starting is replaced or reported            |
+| phw.14 | Volume clone: the helper container (initializeCommand, image pulls) has the host's Docker logins even with `SSH_INJECT_DOCKER_CREDENTIALS=false`; the dev container still has none       |
 
 ## Making a release
 
