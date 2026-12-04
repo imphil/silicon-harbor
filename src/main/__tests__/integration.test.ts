@@ -39,7 +39,7 @@ function fingerprint(path: string): string {
 }
 
 describe.skipIf(!enabled)("integration: real Devsy + Docker", () => {
-  const home = mkdtempSync("/tmp/sh-")
+  const home = enabled ? mkdtempSync("/tmp/sh-") : "" // the body runs even when skipped
   const guarded = [join(homedir(), ".devsy"), join(homedir(), ".ssh", "config")]
   const before = guarded.map(fingerprint)
   let service: EnvironmentService | undefined

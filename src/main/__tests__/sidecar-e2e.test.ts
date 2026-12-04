@@ -78,8 +78,9 @@ function quiet(fn: () => unknown): void {
 describe.skipIf(!enabled)(
   "credential sidecars: Silicon Harbor + Devsy + Docker",
   () => {
-    const work = mkdtempSync(join(tmpdir(), "sh-sidecar-e2e-"))
-    const home = mkdtempSync("/tmp/she-") // short: Devsy puts sockets here
+    // The body runs even when skipped: no directories then.
+    const work = enabled ? mkdtempSync(join(tmpdir(), "sh-sidecar-e2e-")) : ""
+    const home = enabled ? mkdtempSync("/tmp/she-") : "" // short: Devsy puts sockets here
     const accept = join(work, "accept")
     const gh = { token: "gho_e2e_first" }
     let agentServer: Server
