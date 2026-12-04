@@ -26,6 +26,10 @@ function stripCarbonCdnFonts(): Plugin {
 
 export default defineConfig({
   main: {
+    // Keeps package.json "dependencies" external; electron-builder copies
+    // them into app.asar, with their dependencies but without their peer
+    // dependencies. Anything else (devDependencies) is bundled. See
+    // src/main/__tests__/packaging.test.ts.
     plugins: [externalizeDepsPlugin()],
     build: {
       outDir: "dist/main",
