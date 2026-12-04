@@ -239,7 +239,7 @@ describe.skipIf(!enabled)(
       art.clock.s = Math.floor(Date.now() / 1000)
       tokens = new ArtifactoryTokens({
         store: client,
-        api: new ArtifactoryApi(art.fetch as typeof fetch),
+        api: new ArtifactoryApi({ fetch: art.fetch as typeof fetch }),
         computerId: async () => "e2e000000001",
         nowS: () => art.clock.s,
       })

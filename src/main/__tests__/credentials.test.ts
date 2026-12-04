@@ -23,7 +23,7 @@ import {
 } from "../credentials/placeholders"
 import { type ProxyConfig, proxySecret } from "../credentials/proxy-config"
 import { CredentialService } from "../credentials/service"
-import { FakeArtifactory, FakeStore, tokensFor } from "./fake-artifactory"
+import { FakeArtifactory, FakeStore, jwt, tokensFor } from "./fake-artifactory"
 import { FakeHost, type FakeProcess, fail, ok } from "./fake-host"
 import { FakeEnvironments, sidecarWorld } from "./fake-sidecar"
 
@@ -201,7 +201,9 @@ describe("Artifactory token check", () => {
 
   it("accepts a token Artifactory accepts", async () => {
     const fetchFn = respond(200)
-    expect(await checkArtifactoryToken("tok", fetchFn)).toEqual({ kind: "ok" })
+    expect(await checkArtifactoryToken("tok", { fetch: fetchFn })).toEqual({
+      kind: "ok",
+    })
     expect(fetchFn).toHaveBeenCalledWith(
       ARTIFACTORY_CHECK_URL,
       expect.objectContaining({
@@ -211,21 +213,78 @@ describe("Artifactory token check", () => {
   })
 
   it("tells a rejected token from an unreachable Artifactory", async () => {
-    expect(await checkArtifactoryToken("tok", respond(401))).toEqual({
-      kind: "invalid",
-      status: 401,
-    })
-    expect(await checkArtifactoryToken("tok", respond(503))).toEqual({
-      kind: "unknown",
-      detail: "Artifactory answered HTTP 503.",
-    })
+    expect(await checkArtifactoryToken("tok", { fetch: respond(401) })).toEqual(
+      {
+        kind: "invalid",
+        status: 401,
+      },
+    )
+    expect(await checkArtifactoryToken("tok", { fetch: respond(503) })).toEqual(
+      {
+        kind: "unknown",
+        detail: "Artifactory answered HTTP 503.",
+      },
+    )
     const offline = vi.fn(async () => {
       throw new TypeError("fetch failed", { cause: new Error("ENOTFOUND") })
     })
-    expect(await checkArtifactoryToken("tok", offline)).toEqual({
+    expect(await checkArtifactoryToken("tok", { fetch: offline })).toEqual({
       kind: "unknown",
       detail: "Could not reach Artifactory (ENOTFOUND).",
     })
+  })
+
+  it("logs the whole response of a refusal, never the token", async () => {
+    const token = jwt({ jti: "id-1", exp: 1_900_000_000, iss: "jfrt@01abc" })
+    const body = JSON.stringify({
+      errors: [{ status: 401, message: "Token failed verification: expired" }],
+    })
+    const log: string[] = []
+    const fetchFn = vi.fn(
+      async () =>
+        new Response(body, {
+          status: 401,
+          statusText: "Unauthorized",
+          headers: {
+            "www-authenticate": 'Bearer realm="artifactory"',
+            "x-artifactory-node-id": "eu-node-7",
+            "set-cookie": "SESSION=secret",
+          },
+        }),
+    )
+    await checkArtifactoryToken(token, {
+      fetch: fetchFn,
+      log: (e) => log.push(e),
+    })
+    expect(log).toHaveLength(1)
+    const [entry] = log as [string]
+    expect(entry).toContain(`GET ${ARTIFACTORY_CHECK_URL}`)
+    expect(entry).toContain("an access token (issuer jfrt@01abc, expires 2030-")
+    expect(entry).toContain("HTTP 401 Unauthorized")
+    expect(entry).toContain('www-authenticate: Bearer realm="artifactory"')
+    expect(entry).toContain("x-artifactory-node-id: eu-node-7")
+    expect(entry).toContain("set-cookie: (not logged)")
+    expect(entry).toContain(body)
+    expect(entry).not.toContain(token)
+    expect(entry).not.toContain("SESSION=secret")
+  })
+
+  it("logs why a request got no response", async () => {
+    const log: string[] = []
+    const cause = Object.assign(
+      new Error("getaddrinfo ENOTFOUND eu.artifactory.swg-devops.com"),
+      { code: "ENOTFOUND" },
+    )
+    const offline = vi.fn(async () => {
+      throw new TypeError("fetch failed", { cause })
+    })
+    await checkArtifactoryToken("a".repeat(64), {
+      fetch: offline,
+      log: (e) => log.push(e),
+    })
+    expect(log).toEqual([
+      `artifactory: GET ${ARTIFACTORY_CHECK_URL} with a reference token (64 characters) failed: TypeError: fetch failed <- Error: getaddrinfo ENOTFOUND eu.artifactory.swg-devops.com (ENOTFOUND)`,
+    ])
   })
 })
 

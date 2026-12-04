@@ -1,4 +1,12 @@
+import {
+  ARTIFACTORY_API_URL,
+  describeError,
+  describeResponse,
+  describeToken,
+} from "./artifactory"
 import type { ProviderStore } from "./provider"
+
+export { ARTIFACTORY_API_URL }
 
 /**
  * Artifactory tokens (docs/developer/credential-sidecar-plan.md): Silicon
@@ -8,12 +16,10 @@ import type { ProviderStore } from "./provider"
  *
  * Tokens are re-created, not refreshed, the way the containers' own renewal
  * service has done it: create the next token with the current one. That
- * service proves a normal user may do all of it on na.artifactory (create
- * with a token, 90-day lifetime, list and revoke own tokens).
+ * service proves a normal user may do all of it (create with a token,
+ * 90-day lifetime, list and revoke own tokens). The calls go to
+ * ARTIFACTORY_API_URL (eu); na accepts the same tokens.
  */
-
-/** The Access API host (as the containers' renewal service uses). */
-export const ARTIFACTORY_API_URL = "https://na.artifactory.swg-devops.com"
 
 const DAY = 24 * 60 * 60
 
@@ -124,12 +130,26 @@ export class ArtifactoryApiError extends Error {
   }
 }
 
-/** The three Access API calls; authenticated with the token passed in, never logged. */
+/**
+ * The three Access API calls; authenticated with the token passed in, which
+ * is never logged. A failed call logs the whole response.
+ */
 export class ArtifactoryApi {
+  private readonly fetchFn: typeof fetch
+  private readonly baseUrl: string
+  private readonly log: (entry: string) => void
+
   constructor(
-    private readonly fetchFn: typeof fetch = fetch,
-    private readonly baseUrl = ARTIFACTORY_API_URL,
-  ) {}
+    opts: {
+      fetch?: typeof fetch
+      baseUrl?: string
+      log?: (entry: string) => void
+    } = {},
+  ) {
+    this.fetchFn = opts.fetch ?? fetch
+    this.baseUrl = opts.baseUrl ?? ARTIFACTORY_API_URL
+    this.log = opts.log ?? (() => {})
+  }
 
   /** `POST /access/api/v1/tokens` for the authenticated user (as `jfrog atc`). */
   async createToken(
@@ -201,9 +221,14 @@ export class ArtifactoryApi {
     body?: unknown,
     okStatuses: number[] = [],
   ): Promise<Response> {
+    const url = `${this.baseUrl}${path}`
+    const failed = (what: string) =>
+      this.log(
+        `artifactory: ${method} ${url} with ${describeToken(auth)} failed: ${what}`,
+      )
     let res: Response
     try {
-      res = await this.fetchFn(`${this.baseUrl}${path}`, {
+      res = await this.fetchFn(url, {
         method,
         headers: {
           Authorization: `Bearer ${auth}`,
@@ -213,6 +238,7 @@ export class ArtifactoryApi {
         signal: AbortSignal.timeout(30_000),
       })
     } catch (error) {
+      failed(describeError(error))
       const reason =
         error instanceof Error
           ? error.cause instanceof Error
@@ -222,7 +248,7 @@ export class ArtifactoryApi {
       throw new ArtifactoryApiError(`Could not reach Artifactory (${reason}).`)
     }
     if (res.ok || okStatuses.includes(res.status)) return res
-    await res.body?.cancel().catch(() => {})
+    failed(await describeResponse(res))
     throw new ArtifactoryApiError(
       res.status === 401 || res.status === 403
         ? `Artifactory rejected the token (HTTP ${res.status}).`

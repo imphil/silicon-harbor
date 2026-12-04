@@ -132,7 +132,7 @@ export function tokensFor(
   const log: string[] = []
   const tokens = new ArtifactoryTokens({
     store,
-    api: new ArtifactoryApi(art.fetch as typeof fetch),
+    api: new ArtifactoryApi({ fetch: art.fetch as typeof fetch }),
     computerId: async () => opts.computerId ?? "c0ffee000001",
     nowS: () => art.clock.s,
     log: (entry) => log.push(entry),

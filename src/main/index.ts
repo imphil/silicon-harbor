@@ -113,7 +113,7 @@ function startBackend(): void {
   let computerId: Promise<string> | undefined
   const tokens = new ArtifactoryTokens({
     store: client,
-    api: new ArtifactoryApi(),
+    api: new ArtifactoryApi({ log: (entry) => setupLog.write(entry) }),
     computerId: () => {
       computerId ??= loadComputerId(
         host,

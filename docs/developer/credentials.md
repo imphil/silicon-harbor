@@ -122,13 +122,14 @@ with gh's message.
 ## Artifactory
 
 Artifactory has no sign-in flow Silicon Harbor can drive. The pane shows how to create an identity token on
-<https://eu-blue.artifactory.swg-devops.com/>, which is reachable in every VPN configuration (only for that page;
-environments use eu and na). Silicon Harbor uses it **once**, to create tokens of its own; the user can
-revoke it afterwards. Code: `artifactory-tokens.ts`.
+<https://eu-blue.artifactory.swg-devops.com/>, which is reachable in every VPN configuration. eu-blue is only
+for that page: every API call goes to eu (`ARTIFACTORY_API_URL`); eu, eu-blue and na share their sign-ins, and
+environments use eu and na. Silicon Harbor uses the identity token **once**, to create tokens of its own; the user
+can revoke it afterwards. Code: `artifactory.ts`, `artifactory-tokens.ts`.
 
 ### Tokens
 
-All are access tokens created through the Access API on `na.artifactory.swg-devops.com`
+All are access tokens created through the Access API on `eu.artifactory.swg-devops.com`
 (`POST /access/api/v1/tokens` with `{description, expires_in}`, the current token as bearer). eu and na accept the
 same token. Artifactory has no refresh tokens: a token is renewed by creating a new one with it.
 
@@ -152,6 +153,14 @@ same token. Artifactory has no refresh tokens: a token is renewed by creating a 
 `GET` on a file in the electric-vapor RPM repository with the parent token as bearer; 200 is valid, 401/403
 rejected. The pane shows only that, and a renewal error. Per environment, `Environment.sidecar` carries the sidecar's
 state; the environment's page shows a notice when it needs attention (an error, or started before the sidecars).
+
+### Log
+
+Every failed request (status check and Access API) goes to the setup log (`<userData>/logs/setup.log`, also in
+**Copy diagnostics**): method, URL, what kind of token was sent (an access token with issuer and expiry, or a
+reference token by its length; never the token), then the whole response: status line, all headers (cookie values
+left out) and the body, up to 64 KB. A request without a response logs the error and its causes (DNS, TLS, reset).
+A failed setup and every check that ends in "invalid" or "unknown" add a `credentials: Artifactory …` line.
 
 ## IBM Cloud (icr.io)
 

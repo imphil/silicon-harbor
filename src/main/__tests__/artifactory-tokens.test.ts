@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest"
 import {
+  ARTIFACTORY_API_URL,
+  ArtifactoryApi,
   description,
   needsRenewal,
   PARENT_LIFETIME_S,
@@ -175,17 +177,14 @@ describe("ArtifactoryTokens", () => {
     await tokens.workspaceToken("ws-a", { lifetimeS: LIFETIME })
     await tokens.workspaceToken("ws-b", { lifetimeS: LIFETIME })
     // The shared token of before the sidecar, too.
-    await art.fetch(
-      `${"https://na.artifactory.swg-devops.com"}/access/api/v1/tokens`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${store.values.get(SECRET.parent)}` },
-        body: JSON.stringify({
-          description: description(COMPUTER, "shared"),
-          expires_in: 7 * DAY,
-        }),
-      },
-    )
+    await art.fetch(`${ARTIFACTORY_API_URL}/access/api/v1/tokens`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${store.values.get(SECRET.parent)}` },
+      body: JSON.stringify({
+        description: description(COMPUTER, "shared"),
+        expires_in: 7 * DAY,
+      }),
+    })
     store.values.set(SECRET.legacyToken, "old")
     await tokens.remove()
     expect(art.tokens.every((t) => t.revoked)).toBe(true)
@@ -220,5 +219,34 @@ describe("ArtifactoryTokens", () => {
       "Artifactory rejected the token (HTTP 401).",
     )
     expect(store.values.size).toBe(0)
+  })
+})
+
+describe("Access API", () => {
+  it("logs the whole response of a failed call, never the token", async () => {
+    const log: string[] = []
+    const body =
+      '{"errors":[{"code":"UNAUTHORIZED","message":"Bad credentials"}]}'
+    const api = new ArtifactoryApi({
+      fetch: (async () =>
+        new Response(body, {
+          status: 401,
+          headers: { "x-request-id": "req-42" },
+        })) as typeof fetch,
+      log: (entry) => log.push(entry),
+    })
+    const identity = "c".repeat(64)
+    await expect(
+      api.createToken(identity, { description: "d", expiresIn: 60 }),
+    ).rejects.toThrow("Artifactory rejected the token (HTTP 401).")
+    expect(log).toHaveLength(1)
+    const [entry] = log as [string]
+    expect(entry).toContain(
+      `POST ${ARTIFACTORY_API_URL}/access/api/v1/tokens with a reference token (64 characters) failed: HTTP 401`,
+    )
+    expect(entry).toContain("x-request-id: req-42")
+    expect(entry).toContain(body)
+    expect(entry).not.toContain(identity)
+    expect(ARTIFACTORY_API_URL).toBe("https://eu.artifactory.swg-devops.com")
   })
 })

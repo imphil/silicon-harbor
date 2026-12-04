@@ -233,7 +233,14 @@ export class CredentialService {
       )
     const { tokens } = this.deps
     if (token) {
-      await tokens.setup(token, user)
+      try {
+        await tokens.setup(token, user)
+      } catch (error) {
+        this.deps.log?.(
+          `credentials: Artifactory setup failed: ${(error as Error).message}`,
+        )
+        throw error
+      }
       this.deps.log?.("credentials: Artifactory set up")
     } else {
       if (!(await tokens.state()).configured)
@@ -409,6 +416,13 @@ export class CredentialService {
       ...(await this.artifactoryStatus()),
       checkedAt: this.stamp(),
     }
+    if (
+      this.artifactory.state === "invalid" ||
+      this.artifactory.state === "unknown"
+    )
+      this.deps.log?.(
+        `credentials: Artifactory ${this.artifactory.state}: ${this.artifactory.detail}`,
+      )
     this.emit()
   }
 
@@ -530,7 +544,10 @@ export class CredentialService {
         detail: "Could not read the sign-in from the password store.",
       }
     }
-    const result = await checkArtifactoryToken(token, this.deps.fetch)
+    const result = await checkArtifactoryToken(token, {
+      ...(this.deps.fetch ? { fetch: this.deps.fetch } : {}),
+      ...(this.deps.log ? { log: this.deps.log } : {}),
+    })
     switch (result.kind) {
       case "ok":
         return {
