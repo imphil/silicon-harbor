@@ -15,6 +15,7 @@ Silicon Harbor bundles the CLI of [imphil/devsy](https://github.com/imphil/devsy
 | phw.9  | Secret files replaced in one step (temporary file, then rename)                                                                                                                          |
 | phw.10 | `customizations.devsy.onSecretsChangedCommand`                                                                                                                                           |
 | phw.11 | Credential proxy (`--credential-proxy`, `workspace credential sync/status`): a per-workspace Envoy sidecar swaps placeholders for real credentials                                       |
+| phw.12 | Long secrets in the OS keyring stored in chunks (Windows Credential Manager and macOS Keychain take about 2 KB per entry)                                                                |
 
 ## Making a release
 

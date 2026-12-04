@@ -1,22 +1,22 @@
 {
-  "version": "v1.27.1-phw.11",
+  "version": "v1.27.1-phw.12",
   "baseUrl": "https://github.com/imphil/devsy/releases/download",
   "binaries": {
     "mac-x64": {
       "asset": "devsy-darwin-amd64",
-      "sha256": "f4b12d2a9a259af56e14caa9c89f1938605bb3518121e84577c747fb74a25d4d"
+      "sha256": "58ae0fcc923cbe442bd1abc8c75e9e8e6eaed5fbbc1c45549254da329c2cd55c"
     },
     "mac-arm64": {
       "asset": "devsy-darwin-arm64",
-      "sha256": "08dcbb7964b2e8d01b8e1e383e2d22b7c43949762a2da725efa20d01bed01a2e"
+      "sha256": "8629d33f5b66b1100478f7b0c0f46f37477d50057eaf5d363fde4a74611fafa9"
     },
     "win-x64": {
       "asset": "devsy-windows-amd64.exe",
-      "sha256": "bd06d79aef7373c88af6a132d39ffd9a3e819b3523f3c7265c12425effd568fa"
+      "sha256": "f8eafd8551b259cc7314a3308ad88a1c24fd2add1f703a07db222d3c88f1d145"
     },
     "linux-x64": {
       "asset": "devsy-linux-amd64",
-      "sha256": "567c010da1c383c43e0dfa74927864a8d119df5009f2e99cac9aa81e37047bf1"
+      "sha256": "9a3ca0bc9464e78de5a2a8916375c2ecaff4b1e89862306d129bad7bb9177416"
     }
   }
 }
