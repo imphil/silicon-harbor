@@ -6,6 +6,7 @@ import {
   BrowserWindow,
   clipboard,
   ipcMain,
+  Menu,
   powerMonitor,
   shell,
 } from "electron"
@@ -37,6 +38,7 @@ import { EnvironmentService } from "./environments.js"
 import { loadManifest } from "./installers/manifest.js"
 import { registerIpc } from "./ipc.js"
 import { LogStore } from "./log-store.js"
+import { applicationMenu } from "./menu.js"
 import { NodeHost } from "./requirements/host.js"
 import { RequirementService } from "./requirements/service.js"
 import { userBinDir } from "./requirements/user-bin.js"
@@ -276,6 +278,13 @@ function createWindow(): void {
   })
 
   mainWindow.once("ready-to-show", () => mainWindow?.show())
+  // Without a menu there is no shortcut for the developer tools: F12 opens
+  // them in development builds.
+  if (!app.isPackaged)
+    mainWindow.webContents.on("before-input-event", (_event, input) => {
+      if (input.type === "keyDown" && input.key === "F12")
+        mainWindow?.webContents.toggleDevTools()
+    })
   mainWindow.on("closed", () => {
     mainWindow = null
   })
@@ -303,6 +312,8 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(() => {
+    const menu = applicationMenu(process.platform)
+    Menu.setApplicationMenu(menu ? Menu.buildFromTemplate(menu) : null)
     startBackend()
     createWindow()
     app.on("activate", () => {
