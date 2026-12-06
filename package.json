@@ -17,6 +17,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "fetch-devsy": "node scripts/fetch-devsy.mjs",
+    "pin-devsy": "node scripts/pin-devsy.mjs",
     "package:mac": "npm run build && node scripts/fetch-devsy.mjs --targets mac-x64,mac-arm64 && electron-builder --mac zip --x64 --arm64",
     "package:win": "npm run build && node scripts/fetch-devsy.mjs --targets win-x64 && electron-builder --win nsis --x64",
     "package:linux": "npm run build && node scripts/fetch-devsy.mjs --targets linux-x64 && electron-builder --linux rpm --x64",

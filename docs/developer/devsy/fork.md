@@ -24,5 +24,11 @@ Silicon Harbor bundles the CLI of [imphil/devsy](https://github.com/imphil/devsy
 1. Commit to `main-fork` and push it to `imphil`.
 2. Tag `v1.27.1-phw.<n>` and push the tag.
 3. Publish a GitHub release for the tag (`gh release create … --verify-tag --generate-notes`); this
-   starts the build. macOS runners can be slow to start; re-run a cancelled job.
+   starts the build. All CLI binaries are cross-compiled on Linux runners (about 10–15 minutes). The
+   desktop app and its Homebrew, Flatpak and update jobs run only when the repository variable
+   `DEVSY_BUILD_DESKTOP` is `true`.
 4. When the CLI binaries are attached, pin them in Silicon Harbor ([](../packaging.md)).
+
+To try a change first, release it as a prerelease, `v1.27.1-phw.<n>-rc<m>`
+(`gh release create … --prerelease`), and package a test build of Silicon Harbor with it (see
+[](../packaging.md)). Pin only a final `phw.<n>`.

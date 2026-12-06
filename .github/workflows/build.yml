@@ -7,6 +7,8 @@ name: build
 # - push to main, pull requests: check + package, packages as run artifacts
 # - tag v*: the same, then a draft GitHub release with the packages attached
 #   (publish it by hand after a look)
+# - run by hand with devsy_tag: a test build with that release of the Devsy
+#   fork (e.g. a -rc prerelease) instead of the pinned one; never released
 
 on:
   push:
@@ -14,6 +16,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      devsy_tag:
+        description: Devsy fork release to package instead of the pinned one (test build)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -75,6 +82,14 @@ jobs:
           cache: npm
       - run: npm ci
 
+      # Before the cache step: its key hashes devsy.json.
+      - name: Use Devsy ${{ inputs.devsy_tag }} (test build)
+        if: inputs.devsy_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVSY_TAG: ${{ inputs.devsy_tag }}
+        run: node scripts/pin-devsy.mjs "$DEVSY_TAG"
+
       # Pinned Devsy binaries (~160 MB each); fetch-devsy verifies the
       # sha256 of cached files too.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -119,7 +134,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: silicon-harbor-${{ matrix.target }}
+          name: silicon-harbor-${{ matrix.target }}${{ inputs.devsy_tag != '' && format('-devsy-{0}', inputs.devsy_tag) || '' }}
           path: |
             release/*.zip
             release/*.exe
@@ -128,7 +143,7 @@ jobs:
           compression-level: 0
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
