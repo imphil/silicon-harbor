@@ -2,7 +2,7 @@
  * The interception CA of this installation (docs/developer/credential-sidecar-plan.md).
  *
  * Two levels, all EC P-256:
- * - the root, which containers trust (/run/secrets/SILICON_HARBOR_CA). Its
+ * - the root, which containers trust (/run/secrets/EXTRA_CA_CERTS). Its
  *   key signs the intermediate once and is then dropped: it is never stored.
  * - the intermediate, name-constrained to the intercepted hosts (and no IP
  *   addresses). It issues the sidecars' host certificate; its key stays in

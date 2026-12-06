@@ -342,7 +342,7 @@ describe("credential service", () => {
     const { creds, store } = service()
     expect(await creds.upCredentials("my-ws")).toEqual({
       secrets: [
-        "SH_CA,type=mount,target=SILICON_HARBOR_CA",
+        "SH_CA,type=mount,target=EXTRA_CA_CERTS",
         "SH_PLACEHOLDER_GITHUB,type=mount,target=GITHUB_IBM_COM_TOKEN",
         "SH_MANAGED,type=mount,target=SILICON_HARBOR",
       ],
@@ -386,7 +386,7 @@ describe("credential service", () => {
     expect(envs.ups).toEqual(["ws-a"]) // not "old": it would be re-created
     expect(store.values.get("SH_ARTIFACTORY_WS_WS_A")).toMatch(/^Bearer ey/)
     expect((await creds.upCredentials("ws-a")).secrets).toEqual([
-      "SH_CA,type=mount,target=SILICON_HARBOR_CA",
+      "SH_CA,type=mount,target=EXTRA_CA_CERTS",
       "SH_PLACEHOLDER_GITHUB,type=mount,target=GITHUB_IBM_COM_TOKEN",
       "SH_PLACEHOLDER_ARTIFACTORY,type=mount,target=ARTIFACTORY_TOKEN",
       "SH_IBM_USER,type=mount,target=IBM_USER",

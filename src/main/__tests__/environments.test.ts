@@ -275,7 +275,7 @@ describe("EnvironmentService", () => {
       upCredentials: async (id) => {
         asked.push(id)
         return {
-          secrets: ["SH_CA,type=mount,target=SILICON_HARBOR_CA"],
+          secrets: ["SH_CA,type=mount,target=EXTRA_CA_CERTS"],
           credentialProxy: `SH_PROXY_WS_${id.toUpperCase()}`,
         }
       },
@@ -295,7 +295,7 @@ describe("EnvironmentService", () => {
     expect(asked).toEqual([id])
     const up = cli.calls.find((c) => c[1] === "up") ?? []
     expect(up[up.indexOf("--secret") + 1]).toBe(
-      "SH_CA,type=mount,target=SILICON_HARBOR_CA",
+      "SH_CA,type=mount,target=EXTRA_CA_CERTS",
     )
     expect(up[up.indexOf("--credential-proxy") + 1]).toBe(
       `SH_PROXY_WS_${id.toUpperCase()}`,
@@ -369,7 +369,7 @@ describe("EnvironmentService", () => {
       .set("workspace task logs", "b-task-logs-follow")
     const { cli, service, env, until, snapshots } = setup(script, {
       upCredentials: async () => ({
-        secrets: ["SH_CA,type=mount,target=SILICON_HARBOR_CA"],
+        secrets: ["SH_CA,type=mount,target=EXTRA_CA_CERTS"],
         credentialProxy: "SH_PROXY_WS_TRY_PYTHON",
       }),
     })
@@ -384,7 +384,7 @@ describe("EnvironmentService", () => {
     const up = cli.calls.find((c) => c[1] === "up") ?? []
     expect(up[up.indexOf("--ide-launch") + 1]).toBe("skip")
     expect(up[up.indexOf("--secret") + 1]).toBe(
-      "SH_CA,type=mount,target=SILICON_HARBOR_CA",
+      "SH_CA,type=mount,target=EXTRA_CA_CERTS",
     )
     expect(up[up.indexOf("--credential-proxy") + 1]).toBe(
       "SH_PROXY_WS_TRY_PYTHON",

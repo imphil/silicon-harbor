@@ -42,7 +42,7 @@ issued for another host.
 | ---------------------------- | ------------------------------------------------------------------------------- | ----------------------------- |
 | `SH_PROXY_CA`                | JSON: root, intermediate, its key, hosts                                        | –                             |
 | `SH_PROXY_HOST`              | JSON: host certificate chain and key                                            | –                             |
-| `SH_CA`                      | the root                                                                        | `SILICON_HARBOR_CA`           |
+| `SH_CA`                      | the root                                                                        | `EXTRA_CA_CERTS`              |
 | `SH_PROXY_WS_<ID>`           | the environment's sidecar configuration (Devsy's format, includes the host key) | –                             |
 | `SH_GITHUB_AUTH`             | `Basic base64(<login>:<gh token>)`, or `Bearer <placeholder>` when signed out   | –                             |
 | `SH_ARTIFACTORY_WS_<ID>`     | `Bearer <environment's token>`, or `Bearer <placeholder>` when not set up       | –                             |

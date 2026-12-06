@@ -49,7 +49,14 @@ import { FakeArtifactory } from "./fake-artifactory"
 import { FakeHost } from "./fake-host"
 
 const enabled = process.env.SH_SIDECAR_E2E === "1"
+// The fake servers; the environment is RHEL 9, as supported (ENV_DOCKERFILE):
+// sudo for the hook, su (util-linux) for Devsy to run hooks as the user.
 const IMAGE = "mcr.microsoft.com/devcontainers/javascript-node:5-26-trixie"
+const ENV_DOCKERFILE = `FROM registry.access.redhat.com/ubi9/ubi-minimal
+RUN microdnf module enable -y nodejs:22 && \\
+    microdnf install -y nodejs sudo shadow-utils util-linux && microdnf clean all && \\
+    useradd -m node && echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node
+`
 const NET = "shspike-sh-e2e"
 const UPSTREAM = "shspike-sh-upstream"
 const WS = "sh-e2e"
@@ -90,6 +97,9 @@ describe.skipIf(!enabled)(
     let sidecars: Sidecars
     let creds: CredentialService
     let environments: EnvironmentService
+    // Devsy's helper image: removed afterwards only if this test pulled it.
+    const HELPER = "busybox:latest"
+    let hadHelper = true
 
     /** The upstream accepts exactly these (re-read on every request). */
     function acceptOnly(service: "github" | "artifactory", values: string[]) {
@@ -137,6 +147,7 @@ describe.skipIf(!enabled)(
     const ARTIFACTORY_BEARER = `Bearer ${ARTIFACTORY_PLACEHOLDER}`
 
     beforeAll(async () => {
+      hadHelper = docker("images", "-q", HELPER) !== ""
       const agentDir = process.env.SH_AGENT_DIR as string
       agentServer = createServer((req, res) => {
         createReadStream(join(agentDir, basename(req.url ?? "")))
@@ -195,14 +206,16 @@ describe.skipIf(!enabled)(
       )
 
       // The environment: the reference hook, and options the sidecar ignores.
-      const source = join(work, "workspace")
+      // Devsy names the container image it builds after this folder (WS-<hash>).
+      const source = join(work, WS)
       mkdirSync(join(source, ".devcontainer"), { recursive: true })
       cpSync(HOOK, join(source, ".devcontainer", "secrets-changed.sh"))
+      writeFileSync(join(source, ".devcontainer", "Dockerfile"), ENV_DOCKERFILE)
       writeFileSync(
         join(source, ".devcontainer", "devcontainer.json"),
         JSON.stringify({
           name: "sidecar e2e",
-          image: IMAGE,
+          build: { dockerfile: "Dockerfile" },
           runArgs: [
             "--network=bridge",
             "--hostname=ignored.example.com",
@@ -210,7 +223,7 @@ describe.skipIf(!enabled)(
           ],
           remoteUser: "node",
           containerEnv: {
-            NODE_EXTRA_CA_CERTS: "/run/secrets/SILICON_HARBOR_CA",
+            NODE_EXTRA_CA_CERTS: "/run/secrets/EXTRA_CA_CERTS",
           },
           customizations: {
             devsy: {
@@ -338,6 +351,17 @@ describe.skipIf(!enabled)(
       quiet(() => docker("rm", "-f", `devsy-${WS}-holder`, `devsy-${WS}-proxy`))
       quiet(() => docker("rm", "-f", UPSTREAM))
       quiet(() => docker("network", "rm", NET))
+      quiet(() => {
+        // The environment's container image, built by Devsy, and its helper.
+        const images = docker(
+          "images",
+          "-q",
+          "--filter",
+          `reference=${WS}-*`,
+        ).split("\n")
+        for (const image of [...images, ...(hadHelper ? [] : [HELPER])])
+          if (image) quiet(() => docker("rmi", image))
+      })
       agentServer?.close()
       rmSync(home, { recursive: true, force: true })
       rmSync(work, { recursive: true, force: true })
@@ -353,7 +377,9 @@ describe.skipIf(!enabled)(
           `devsy-${WS}-holder`,
         ),
       ).toBe(NET)
-      expect(inEnv("hostname")).toBe(`${WS}.silicon-harbor.ibm.com`)
+      expect(inEnv("cat /proc/sys/kernel/hostname")).toBe(
+        `${WS}.silicon-harbor.ibm.com`,
+      )
       expect(inEnv("cat /proc/1/comm")).toBe("docker-init") // other runArgs apply
     })
 
@@ -366,7 +392,7 @@ describe.skipIf(!enabled)(
       )
       expect(inEnv("cat /run/secrets/IBM_USER")).toBe("dev@ibm.com")
       expect(inEnv("cat /run/secrets/SILICON_HARBOR")).toBe("managed")
-      expect(inEnv("head -1 /run/secrets/SILICON_HARBOR_CA")).toBe(
+      expect(inEnv("head -1 /run/secrets/EXTRA_CA_CERTS")).toBe(
         "-----BEGIN CERTIFICATE-----",
       )
       const found = inEnv(

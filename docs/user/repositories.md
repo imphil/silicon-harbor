@@ -53,7 +53,7 @@ Before any lifecycle command runs, Devsy writes these files, owned by the contai
 
 | File                                | Contents                                                           |
 | ----------------------------------- | ------------------------------------------------------------------ |
-| `/run/secrets/SILICON_HARBOR_CA`    | The certificate authority to trust                                 |
+| `/run/secrets/EXTRA_CA_CERTS`       | Certificate authorities to trust, PEM (today Silicon Harbor's CA)  |
 | `/run/secrets/GITHUB_IBM_COM_TOKEN` | The github.ibm.com placeholder, while the user is signed in        |
 | `/run/secrets/ARTIFACTORY_TOKEN`    | The Artifactory placeholder, while the user has set Artifactory up |
 | `/run/secrets/IBM_USER`             | The user's w3id                                                    |
@@ -76,7 +76,7 @@ This is the one step left at runtime: the CA differs from computer to computer. 
 
 ```json
 {
-  "containerEnv": { "NODE_EXTRA_CA_CERTS": "/run/secrets/SILICON_HARBOR_CA" },
+  "containerEnv": { "NODE_EXTRA_CA_CERTS": "/run/secrets/EXTRA_CA_CERTS" },
   "customizations": {
     "devsy": {
       "onSecretsChangedCommand": "bash .devcontainer/secrets-changed.sh"
@@ -85,19 +85,23 @@ This is the one step left at runtime: the CA differs from computer to computer. 
 }
 ```
 
-It puts the CA where tools look:
+Containers run RHEL 8 or 9. The script adds the certificates in the file (one, or a bundle of
+several) to the system trust store with `update-ca-trust`; nothing in it is specific to Silicon
+Harbor. Red Hat's packages use that store: git, curl, dnf, Python and pip, Node and npm, and every
+OpenJDK (Maven, Gradle).
 
-| Tools                                             | Trust store                         | What the script does                                  |
-| ------------------------------------------------- | ----------------------------------- | ----------------------------------------------------- |
-| git, curl, wget, gh, jf, pip, Python's `ssl`, dnf | the system's                        | `update-ca-certificates` or `update-ca-trust`         |
-| Java: Maven, Gradle, anything on a JDK            | each JDK's `cacerts`                | `keytool -importcert -cacerts` for every JDK it finds |
-| Node, npm                                         | bundled, plus `NODE_EXTRA_CA_CERTS` | `containerEnv` above, and `/etc/profile.d` for shells |
-| conda                                             | its own                             | `conda config --set ssl_verify <system bundle>`       |
+It needs `sudo` without a password for the container user, or runs as root. Devsy runs every
+lifecycle command as the container user through `su`, so the image needs `util-linux`, which
+`ubi-minimal` lacks.
 
-It needs `sudo` without a password for the container user (as the Dev Containers project's container images have) or
-runs as root. Python's `requests` uses its own bundle: set
-`"REQUESTS_CA_BUNDLE": "/etc/ssl/certs/ca-certificates.crt"` in `containerEnv` if your tools use it
-directly.
+A few tools bring their own certificates instead:
+
+| Tools                                                                   | What to do                                                                    |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A Node that is not Red Hat's, like the one an IDE server brings along   | `NODE_EXTRA_CA_CERTS` in `containerEnv`, as above                             |
+| Python packages from PyPI that use `certifi`, like `requests` in a venv | `"REQUESTS_CA_BUNDLE": "/etc/pki/tls/certs/ca-bundle.crt"` in `containerEnv`  |
+| A JDK that is not Red Hat's (for example under `/opt`)                  | `keytool -importcert -cacerts` in your hook, once per certificate in the file |
+| conda                                                                   | `conda config --set ssl_verify /etc/pki/tls/certs/ca-bundle.crt` in your hook |
 
 ```{literalinclude} reference/secrets-changed.sh
 :language: bash

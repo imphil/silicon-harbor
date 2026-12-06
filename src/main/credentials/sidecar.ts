@@ -50,7 +50,7 @@ export const HOST_SECRET = "SH_PROXY_HOST"
 
 /** Mounted into /run/secrets: the root containers trust, and the placeholders. */
 export const MOUNTS = {
-  root: { name: "SH_CA", target: "SILICON_HARBOR_CA" },
+  root: { name: "SH_CA", target: "EXTRA_CA_CERTS" },
   github: { name: "SH_PLACEHOLDER_GITHUB", target: "GITHUB_IBM_COM_TOKEN" },
   artifactory: {
     name: "SH_PLACEHOLDER_ARTIFACTORY",
