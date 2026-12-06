@@ -1,4 +1,5 @@
 <script lang="ts">
+import { cssOf, parseAnsi } from "$shared/ansi"
 import type { LogLine } from "$shared/api"
 import { api } from "../api"
 
@@ -58,7 +59,7 @@ function time(ts: string): string {
     class="sh-log"
     aria-label="Log"
     tabindex="0"
-    data-testid="log">{#each lines as line, i (i)}<span class:sh-log-error={line.level === "error"} class:sh-log-warn={line.level === "warn"}>{time(line.ts)}  {line.text}
+    data-testid="log">{#each lines as line, i (i)}<span class:sh-log-error={line.level === "error"} class:sh-log-warn={line.level === "warn"}>{time(line.ts)}  {#each parseAnsi(line.text) as seg}<span style={cssOf(seg.style) || undefined}>{seg.text}</span>{/each}
 </span>{/each}</pre>
 {/if}
 

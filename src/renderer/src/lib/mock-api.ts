@@ -617,7 +617,12 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
           kind === "start"
             ? undefined
             : "Running postCreateCommand: make setup",
-        logs: ["Injecting agent", "Running postCreateCommand: make setup"],
+        logs: [
+          "Injecting agent",
+          "Running postCreateCommand: make setup",
+          // Programs colour their output; the log shows the colours.
+          "\x1b[1;32m✔\x1b[0m setup done: \x1b[33m2 warnings\x1b[0m, \x1b[2mtook 3 s\x1b[0m",
+        ],
       },
       {
         step: "ide",

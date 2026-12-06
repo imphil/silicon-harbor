@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { createInterface } from "node:readline"
+import { stripAnsi } from "../../shared/ansi"
 import { elevatedCommand } from "./elevate"
 
 /**
@@ -267,9 +268,10 @@ export class NodeHost implements Host {
       [child.stderr, "stderr"],
     ] as const) {
       if (!stream) continue
+      // gh colours its output when it can.
       createInterface({ input: stream, crlfDelay: Infinity }).on(
         "line",
-        (line) => options.onLine(stripControl(line), name),
+        (line) => options.onLine(stripAnsi(line), name),
       )
     }
     const done = new Promise<number | null>((resolve) => {
@@ -342,12 +344,6 @@ export class NodeHost implements Host {
 const LOG_OUTPUT_LINES = 15
 
 /** One setup-log entry: command, outcome, duration and the end of the output. */
-/** Strips ANSI escape sequences (gh colours its output when it can). */
-function stripControl(line: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences use control characters by definition
-  return line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "")
-}
-
 export function formatRun(
   cmd: string,
   args: string[],

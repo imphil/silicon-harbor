@@ -1,3 +1,4 @@
+import { stripAnsi } from "../shared/ansi"
 import type { AppInfo, Environment, LogLine } from "../shared/api"
 
 export interface DiagnosticsInput {
@@ -53,11 +54,13 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
   if (input.focus) {
     lines.push("", `Log of ${input.focus.id} (last ${MAX_LOG_LINES} lines):`)
     for (const l of input.focus.log.slice(-MAX_LOG_LINES))
-      lines.push(`${l.ts} ${l.level.toUpperCase().padEnd(5)} ${l.text}`)
+      lines.push(
+        `${l.ts} ${l.level.toUpperCase().padEnd(5)} ${stripAnsi(l.text)}`,
+      )
   }
   if (input.setupLog?.length) {
     lines.push("", `Setup log (last ${input.setupLog.length} lines):`)
-    lines.push(...input.setupLog)
+    lines.push(...input.setupLog.map(stripAnsi))
   }
   return redact(lines.join("\n"), input.homeDir, input.userName)
 }

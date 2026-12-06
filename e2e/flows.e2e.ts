@@ -66,6 +66,12 @@ test("create an environment: five steps, then running in the IDE", async () => {
 
   await page.getByRole("tab", { name: "Log" }).click()
   await expect(page.getByTestId("log")).toContainText("Environment is ready")
+  // Terminal colours show as colours, not as escape sequences.
+  await expect(page.getByTestId("log")).toContainText("✔ setup done")
+  await expect(page.getByTestId("log")).not.toContainText("[0m")
+  await expect(
+    page.getByTestId("log").locator("span", { hasText: /^2 warnings$/ }),
+  ).toHaveCSS("color", "rgb(241, 194, 27)")
 
   await page.getByRole("link", { name: "Environments" }).first().click() // breadcrumb
   await expect(page.locator("table")).toContainText("core-rtl")

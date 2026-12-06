@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { type FSWatcher, watch } from "node:fs"
+import { keepColours, stripAnsi } from "../shared/ansi"
 import type {
   CreateEnvironmentRequest,
   Environment,
@@ -593,7 +594,7 @@ export class EnvironmentService {
       },
       onLog: (record) => {
         const level = levelOf(record.level)
-        if (level === "error") logErrors.push(record.msg)
+        if (level === "error") logErrors.push(stripAnsi(record.msg))
         this.log(r.id, level, record.msg)
       },
       onText: (text) => this.log(r.id, "info", text),
@@ -654,7 +655,7 @@ export class EnvironmentService {
       },
       onLog: (record) => {
         const level = levelOf(record.level)
-        if (level === "error") logErrors.push(record.msg)
+        if (level === "error") logErrors.push(stripAnsi(record.msg))
         this.log(r.id, level, record.msg)
       },
       onText: (text) => this.log(r.id, "info", text),
@@ -955,7 +956,11 @@ export class EnvironmentService {
     text: string,
     ts?: string,
   ): void {
-    const line: LogLine = { ts: ts ?? this.now().toISOString(), level, text }
+    const line: LogLine = {
+      ts: ts ?? this.now().toISOString(),
+      level,
+      text: keepColours(text),
+    }
     this.opts.logs.append(id, line)
     this.opts.onLog(id, line)
   }

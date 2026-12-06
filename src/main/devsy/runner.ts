@@ -9,6 +9,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process"
 import { createInterface } from "node:readline"
+import { stripAnsi } from "../../shared/ansi"
 
 export type CliStream = "stdout" | "stderr"
 
@@ -196,9 +197,4 @@ export class CliRunner implements DevsyCli {
   killAll(): void {
     for (const child of this.children) child.kill("SIGTERM")
   }
-}
-
-export function stripAnsi(text: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences use control characters by definition
-  return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "")
 }
