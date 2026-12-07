@@ -344,7 +344,7 @@ describe("credential service", () => {
       secrets: [
         "SH_CA,type=mount,target=EXTRA_CA_CERTS",
         "SH_PLACEHOLDER_GITHUB,type=mount,target=GITHUB_IBM_COM_TOKEN",
-        "SH_MANAGED,type=mount,target=SILICON_HARBOR",
+        "SH_MANAGED,type=mount,target=CREDENTIALS_MANAGED",
       ],
       credentialProxy: "SH_PROXY_WS_MY_WS",
     })
@@ -390,7 +390,7 @@ describe("credential service", () => {
       "SH_PLACEHOLDER_GITHUB,type=mount,target=GITHUB_IBM_COM_TOKEN",
       "SH_PLACEHOLDER_ARTIFACTORY,type=mount,target=ARTIFACTORY_TOKEN",
       "SH_IBM_USER,type=mount,target=IBM_USER",
-      "SH_MANAGED,type=mount,target=SILICON_HARBOR",
+      "SH_MANAGED,type=mount,target=CREDENTIALS_MANAGED",
     ])
     expect(store.values.get("SH_PLACEHOLDER_ARTIFACTORY")).toBe(
       ARTIFACTORY_PLACEHOLDER,

@@ -50,7 +50,7 @@ issued for another host.
 | `SH_PLACEHOLDER_GITHUB`      | the github.ibm.com placeholder (while signed in)                                | `GITHUB_IBM_COM_TOKEN`        |
 | `SH_PLACEHOLDER_ARTIFACTORY` | the Artifactory placeholder (while set up)                                      | `ARTIFACTORY_TOKEN`           |
 | `SH_IBM_USER`                | the w3id                                                                        | `IBM_USER`                    |
-| `SH_MANAGED`                 | `managed`; always mounted, last                                                 | `SILICON_HARBOR`              |
+| `SH_MANAGED`                 | `yes`; always mounted, last                                                     | `CREDENTIALS_MANAGED`         |
 
 `<ID>` is the workspace id in upper case with `_` for `-` (ids are `[0-9a-z-]`, so this is unambiguous).
 

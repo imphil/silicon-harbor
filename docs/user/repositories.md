@@ -57,7 +57,7 @@ Before any lifecycle command runs, Devsy writes these files, owned by the contai
 | `/run/secrets/GITHUB_IBM_COM_TOKEN` | The github.ibm.com placeholder, while the user is signed in        |
 | `/run/secrets/ARTIFACTORY_TOKEN`    | The Artifactory placeholder, while the user has set Artifactory up |
 | `/run/secrets/IBM_USER`             | The user's w3id                                                    |
-| `/run/secrets/SILICON_HARBOR`       | `managed`                                                          |
+| `/run/secrets/CREDENTIALS_MANAGED`  | `yes`: credentials are provided and renewed from outside           |
 
 The token files hold placeholders, so scripts that build `~/.netrc` or the JFrog CLI configuration
 from them keep working unchanged and now write placeholders. Once your image bakes the placeholders
@@ -175,23 +175,37 @@ Make it safe to run again, and write each file in one step, so tools never read 
 file. The reference script above is such a command; existing scripts that build netrc and the JFrog
 CLI configuration from `/run/secrets` can run next to it.
 
-## Leave logins to Silicon Harbor
-
-Scripts that ask for an Artifactory login or renew tokens themselves should step aside when
-Silicon Harbor provides the credentials:
+Scripts that rebuild those files in every new terminal (from `/etc/profile.d`, for example) can stop
+once the command has run: let it leave a stamp, and rebuild only without one. There is no file to
+check whether the command is supported; it shows that by running. Tools that ignore it never leave
+the stamp, so the terminal scripts keep working there.
 
 ```sh
-sh_managed() { [ "$(cat /run/secrets/SILICON_HARBOR 2>/dev/null)" = managed ]; }
+# in the onSecretsChangedCommand
+write_netrc # your script that builds ~/.netrc from /run/secrets
+mkdir -p ~/.cache && touch ~/.cache/secrets-changed-command
 
-if sh_managed; then
-  echo "Credentials are managed by Silicon Harbor (Settings > Credentials)." >&2
+# in /etc/profile.d
+[ -f ~/.cache/secrets-changed-command ] || write_netrc
+```
+
+## Leave logins and renewal to Silicon Harbor
+
+Scripts that ask for a login or renew tokens themselves should step aside when the credentials are
+provided from outside the environment, also when a token file is missing (the user hasn't signed in
+yet, for example):
+
+```sh
+if [ -f /run/secrets/CREDENTIALS_MANAGED ]; then
+  echo "Credentials are provided by the tool that runs this environment; no login needed." >&2
   exit 0
 fi
 # ... your existing login or renewal ...
 ```
 
 Without Silicon Harbor (for example in VS Code's Dev Containers extension) the file is missing, and
-your scripts work as before.
+your scripts work as before. The file only says who looks after credentials; whether the scripts
+hear about changes is the stamp's job, see above.
 
 ## Lifecycle commands and credentials
 

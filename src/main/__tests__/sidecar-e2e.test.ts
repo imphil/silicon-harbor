@@ -391,7 +391,7 @@ describe.skipIf(!enabled)(
         ARTIFACTORY_PLACEHOLDER,
       )
       expect(inEnv("cat /run/secrets/IBM_USER")).toBe("dev@ibm.com")
-      expect(inEnv("cat /run/secrets/SILICON_HARBOR")).toBe("managed")
+      expect(inEnv("cat /run/secrets/CREDENTIALS_MANAGED")).toBe("yes")
       expect(inEnv("head -1 /run/secrets/EXTRA_CA_CERTS")).toBe(
         "-----BEGIN CERTIFICATE-----",
       )
