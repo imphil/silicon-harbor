@@ -1,7 +1,7 @@
 # Troubleshooting
 
 When something fails, the environment shows **Problem** and a message that says what went wrong
-and what to do, with a button for the next step. The **Log** tab has the full output.
+and what to do. **Retry** at the top tries again. The **Log** tab has the full output.
 
 | Message                                            | What to do                                                                                                                 |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -11,6 +11,7 @@ and what to do, with a button for the next step. The **Log** tab has the full ou
 | The environment image does not exist               | The repository's environment definition names an image that cannot be found. Tell the repository's maintainers.            |
 | Could not sign in to the Git server                | Sign in to github.ibm.com again (**Settings › Credentials**) and check that you have access to the repository, then retry. |
 | The repository could not be cloned                 | Check the address and that you can reach the Git server (VPN), then retry.                                                 |
+| The container image could not be built             | Often a server that could not be reached during the build (VPN, network): retry. If it keeps failing, the log shows why.   |
 | … could not be opened                              | The environment runs, but the IDE did not start. Check that it is installed (**Settings › IDE**), then use **Open** again. |
 | Too many requests                                  | A server is rate limiting. Wait a moment, then retry.                                                                      |
 | The operation took too long                        | Check your network connection, then retry.                                                                                 |

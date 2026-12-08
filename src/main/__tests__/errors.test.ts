@@ -23,6 +23,34 @@ function code(c: Classified): string {
 }
 
 describe("error catalog", () => {
+  it("recognises a failed container image build, and network trouble in it", () => {
+    const failure = {
+      code: "UNKNOWN",
+      message:
+        'docker buildx build build: failed to build image: exit status 1: #0 building with "default" instance using docker driver',
+      logErrors: [
+        'ERROR: failed to build: failed to solve: process "/bin/sh -c cd /tmp/build-features/0 && ./devcontainer-features-install.sh" did not complete successfully: exit code: 1',
+      ],
+    }
+    const plain = classifyFailure(failure)
+    expect(code(plain)).toBe("build-failed")
+    if (!plain.cancelled) {
+      expect(plain.step).toBe("start")
+      expect(plain.error.action).toBe("retry")
+      expect(plain.error.message).not.toMatch(/network/)
+    }
+    const offline = classifyFailure({
+      ...failure,
+      logErrors: [
+        "Error: Failed to download metadata for repo 'baseos': Curl error (6): Couldn't resolve host name for https://mirrors.almalinux.org/mirrorlist/8.10/baseos [Could not resolve host: mirrors.almalinux.org]",
+        ...failure.logErrors,
+      ],
+    })
+    expect(!offline.cancelled && offline.error.message).toMatch(
+      /network problem/,
+    )
+  })
+
   it("recognises a failed clone without access as a Git sign-in problem", () => {
     const c = classifyFixture("i2-clone-fail-logs")
     expect(code(c)).toBe("git-auth")

@@ -96,15 +96,19 @@ export interface Progress {
 }
 
 const isUpKind = (kind: OperationKind) =>
-  kind === "create" || kind === "start" || kind === "rebuild"
+  kind === "create" ||
+  kind === "start" ||
+  kind === "rebuild" ||
+  kind === "reset"
 
 export function createProgress(kind: OperationKind): Progress {
   const steps: OperationStep[] = STEP_ORDER.map((id) => {
     let state: StepState = "pending"
     if (id === "check") state = "active"
     else if (!isUpKind(kind)) state = "skipped"
-    // Starting an existing workspace never clones.
-    else if (id === "clone" && kind !== "create") state = "skipped"
+    // Starting or rebuilding an existing workspace keeps its files.
+    else if (id === "clone" && kind !== "create" && kind !== "reset")
+      state = "skipped"
     return { id, state }
   })
   // Before its first event, Devsy reads the repository with the user's Git

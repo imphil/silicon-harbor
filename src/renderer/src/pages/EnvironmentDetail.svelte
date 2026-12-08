@@ -6,6 +6,8 @@ import {
   Button,
   InlineNotification,
   NotificationActionButton,
+  OverflowMenu,
+  OverflowMenuItem,
   StructuredList,
   StructuredListBody,
   StructuredListCell,
@@ -14,12 +16,14 @@ import {
   TabContent,
   Tabs,
 } from "carbon-components-svelte"
+import ChevronDown from "carbon-icons-svelte/lib/ChevronDown.svelte"
 import DeleteEnvironmentModal from "../lib/components/DeleteEnvironmentModal.svelte"
+import ResetEnvironmentModal from "../lib/components/ResetEnvironmentModal.svelte"
 import LogView from "../lib/components/LogView.svelte"
 import OperationSteps from "../lib/components/OperationSteps.svelte"
 import StatusTag from "../lib/components/StatusTag.svelte"
 import { api } from "../lib/api"
-import { attempt, environments } from "../lib/stores"
+import { attempt, environments, requirements } from "../lib/stores"
 import { currentError, ideLabel, relativeTime, signInNotice } from "../lib/view"
 
 let { params = {} }: { params?: { id?: string } } = $props()
@@ -28,6 +32,7 @@ const id = $derived(decodeURIComponent(params.id ?? ""))
 const env = $derived(environments.byId(id))
 let selectedTab = $state(0)
 let deleting = $state<Environment | null>(null)
+let resetting = $state<Environment | null>(null)
 
 const op = $derived(env?.operation)
 const showSteps = $derived(
@@ -41,6 +46,10 @@ const error = $derived(env ? currentError(env) : undefined)
 const signIns = $derived(
   env?.state === "running" ? signInNotice(env.sidecar) : undefined,
 )
+// The other installed IDEs: opening in one makes it the environment's IDE.
+const otherIdes = $derived(
+  requirements.installedIdes.filter((i) => i !== env?.ide),
+)
 const cancelled = $derived(op?.state === "cancelled" ? op.error : undefined)
 const heading = $derived.by(() => {
   if (!env) return id
@@ -51,35 +60,32 @@ const heading = $derived.by(() => {
   return env.name
 })
 
+// A failed or stopped environment always offers to start again in the
+// header: for "sign-in-retry" too, starting triggers the sign-in
+// (docker-credential-icr opens the browser) and repeats the operation.
+const startLabel = $derived(
+  error?.action === "sign-in-retry"
+    ? "Sign in and retry"
+    : error || env?.state === "failed"
+      ? "Retry"
+      : "Start and open",
+)
+// The notification only carries what the header does not.
+const extraAction = $derived(
+  error?.action === "open-settings"
+    ? "Open settings"
+    : error?.action === "copy-diagnostics"
+      ? "Copy diagnostics"
+      : undefined,
+)
+
 function act(e: UserError | undefined): void {
   if (!env || !e) return
-  switch (e.action) {
-    case "open-settings":
-      window.location.hash = "#/settings/computer"
-      break
-    case "copy-diagnostics":
-      void attempt("Could not copy diagnostics", () =>
-        api().copyDiagnostics(env.id),
-      )
-      break
-    default:
-      // "sign-in-retry" and "retry": starting again triggers the sign-in
-      // (docker-credential-icr opens the browser) and repeats the operation.
-      void environments.start(env.id)
-  }
-}
-
-function actionLabel(e: UserError): string {
-  switch (e.action) {
-    case "sign-in-retry":
-      return "Sign in and retry"
-    case "open-settings":
-      return "Open settings"
-    case "copy-diagnostics":
-      return "Copy diagnostics"
-    default:
-      return "Retry"
-  }
+  if (e.action === "open-settings") window.location.hash = "#/settings/computer"
+  else if (e.action === "copy-diagnostics")
+    void attempt("Could not copy diagnostics", () =>
+      api().copyDiagnostics(env.id),
+    )
 }
 
 function formatDate(iso: string | undefined): string {
@@ -127,20 +133,17 @@ function formatDate(iso: string | undefined): string {
           <Button on:click={() => environments.openInIde(env.id)}>
             Open in {ideLabel(env.ide)}
           </Button>
+          {@render ideMenu(env)}
         {:else if env.state === "busy"}
-          {#if op && (op.kind === "create" || op.kind === "start" || op.kind === "rebuild")}
+          {#if op && (op.kind !== "stop" && op.kind !== "delete")}
             <Button kind="secondary" on:click={() => environments.cancel(env.id)}>
               Cancel
             </Button>
           {/if}
         {:else}
           <Button kind="danger-ghost" on:click={() => (deleting = env)}>Delete…</Button>
-          {#if !error}
-            <!-- With an error, the notification below carries the retry action. -->
-            <Button on:click={() => environments.start(env.id)}>
-              {env.state === "failed" ? "Retry" : "Start and open"}
-            </Button>
-          {/if}
+          <Button on:click={() => environments.start(env.id)}>{startLabel}</Button>
+          {#if !error && env.state !== "failed"}{@render ideMenu(env)}{/if}
         {/if}
       </div>
     </div>
@@ -156,9 +159,11 @@ function formatDate(iso: string | undefined): string {
         role="alert"
       >
         <svelte:fragment slot="actions">
-          <NotificationActionButton on:click={() => act(error)}>
-            {actionLabel(error)}
-          </NotificationActionButton>
+          {#if extraAction}
+            <NotificationActionButton on:click={() => act(error)}>
+              {extraAction}
+            </NotificationActionButton>
+          {/if}
         </svelte:fragment>
       </InlineNotification>
     {:else if cancelled && env.state !== "busy"}
@@ -240,6 +245,7 @@ function formatDate(iso: string | undefined): string {
                 <Button kind="ghost" on:click={() => environments.rebuild(env.id)}>
                   Rebuild
                 </Button>
+                <Button kind="ghost" on:click={() => (resetting = env)}>Reset…</Button>
                 <Button
                   kind="ghost"
                   on:click={() =>
@@ -256,9 +262,11 @@ function formatDate(iso: string | undefined): string {
                 {/if}
               </div>
               <p class="sh-muted sh-small">
-                Rebuild re-creates the environment from the repository's current
-                definition. Your files in the repository are kept; anything installed
-                by hand inside the environment is lost.
+                Rebuild sets the environment up again from the definition in its
+                files. Your files are kept; anything installed by hand inside the
+                environment is lost. Reset also replaces the files with a fresh copy
+                of the repository, for example to get fixes to the environment
+                definition: changes you have not pushed are lost.
               </p>
             {/if}
           </div>
@@ -273,7 +281,27 @@ function formatDate(iso: string | undefined): string {
   {/if}
 </div>
 
+{#snippet ideMenu(e: Environment)}
+  {#if otherIdes.length > 0}
+    <OverflowMenu
+      flipped
+      icon={ChevronDown}
+      iconDescription="Open in another IDE"
+      class="sh-ide-menu"
+      data-testid="ide-menu"
+    >
+      {#each otherIdes as other (other)}
+        <OverflowMenuItem
+          text={`Open in ${ideLabel(other)}`}
+          on:click={() => environments.openInIde(e.id, other)}
+        />
+      {/each}
+    </OverflowMenu>
+  {/if}
+{/snippet}
+
 <DeleteEnvironmentModal bind:env={deleting} returnTo="/" />
+<ResetEnvironmentModal bind:env={resetting} />
 
 <style>
   .sh-detail-header {
@@ -312,6 +340,19 @@ function formatDate(iso: string | undefined): string {
   .sh-small {
     font-size: 0.75rem;
     max-width: 40rem;
+  }
+  /* The IDE menu sits right next to the primary button, like a split button. */
+  :global(.sh-ide-menu.bx--overflow-menu) {
+    width: 3rem;
+    height: 3rem;
+    background: var(--cds-interactive-01, #0f62fe);
+  }
+  :global(.sh-ide-menu.bx--overflow-menu:hover),
+  :global(.sh-ide-menu.bx--overflow-menu--open) {
+    background: var(--cds-hover-primary, #0353e9);
+  }
+  :global(.sh-ide-menu .bx--overflow-menu__icon) {
+    fill: #ffffff;
   }
   .sh-gone {
     margin-top: 1rem;

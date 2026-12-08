@@ -95,6 +95,7 @@ export function registerIpc(deps: IpcDeps): void {
   on(IpcChannel.envStart, (id) => envs.startEnv(IdSchema.parse(id)))
   on(IpcChannel.envStop, (id) => envs.stopEnv(IdSchema.parse(id)))
   on(IpcChannel.envRebuild, (id) => envs.rebuild(IdSchema.parse(id)))
+  on(IpcChannel.envReset, (id) => envs.reset(IdSchema.parse(id)))
   on(IpcChannel.envDelete, (id) => envs.delete(IdSchema.parse(id)))
   on(IpcChannel.envCancel, (id) => envs.cancel(IdSchema.parse(id)))
   on(IpcChannel.envOpenIde, (id, ide) =>

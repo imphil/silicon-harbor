@@ -15,6 +15,8 @@ interface IdeSpec {
   macPaths: string[]
   downloadUrl: string
   recommended?: boolean
+  /** The IDE's own version from the first line of `--version`. */
+  version?: (line: string) => string | undefined
 }
 
 /** IBM Bob is the recommended IDE; its official download page. */
@@ -31,6 +33,9 @@ export const IDES: IdeSpec[] = [
     macPaths: ["/Applications/Bobide.app/Contents/Resources/app/bin/bobide"],
     downloadUrl: BOB_DOWNLOAD_URL,
     recommended: true,
+    // "1.126.0+bob2.2.1": VS Code's version, then Bob's.
+    version: (line) =>
+      /\+bob(\d+\.\d+(?:\.\d+)?)/.exec(line)?.[1] ?? firstVersion(line),
   },
   {
     id: "vscode",
@@ -75,10 +80,9 @@ export async function detectIdes(host: Host): Promise<FoundIde[]> {
     }
     if (!path) continue
     const res = await host.run(path, ["--version"], { timeoutMs: 15_000 })
+    const parse = spec.version ?? firstVersion
     const version =
-      res.code === 0
-        ? (firstVersion(firstLine(res.stdout)) ?? undefined)
-        : undefined
+      res.code === 0 ? (parse(firstLine(res.stdout)) ?? undefined) : undefined
     found.push({ id: spec.id, label: spec.label, path, version })
   }
   return found
@@ -129,12 +133,16 @@ export const ide: Requirement = {
         detail: `${label} was not found. Found: ${found.map((f) => f.label).join(", ")}. Change the default IDE in Settings › IDE.`,
       }
     }
+    // No version here: it would not say which IDE it belongs to. Settings ›
+    // IDE lists each IDE with its version.
     const others = found.filter((f) => f !== main).map((f) => f.label)
     return {
       ...base,
       state: "ok",
-      version: main.version,
-      detail: [main.label, ...others].join(", "),
+      detail:
+        others.length > 0
+          ? `${main.label} is ready. Also installed: ${others.join(", ")}.`
+          : `${main.label} is ready.`,
     }
   },
 

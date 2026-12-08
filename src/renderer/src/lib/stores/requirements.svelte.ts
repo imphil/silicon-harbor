@@ -21,6 +21,12 @@ export class RequirementStore {
   )
   working = $derived(this.list.some((r) => r.state === "working"))
   allOk = $derived(this.loaded && this.list.every((r) => r.state === "ok"))
+  /** The supported IDEs found on this computer, in the order shown. */
+  installedIdes = $derived(
+    (this.list.find((r) => r.id === "ide")?.ides ?? [])
+      .filter((i) => i.installed)
+      .map((i) => i.id),
+  )
 
   constructor(private readonly api: () => SiliconHarborApi) {}
 

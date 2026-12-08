@@ -51,6 +51,7 @@ const busyLabels: Record<OperationKind, string> = {
   start: "Starting…",
   stop: "Stopping…",
   rebuild: "Rebuilding…",
+  reset: "Resetting…",
   delete: "Deleting…",
 }
 

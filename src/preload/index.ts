@@ -30,6 +30,7 @@ const api: SiliconHarborApi = {
   startEnvironment: (id) => invoke(IpcChannel.envStart, id),
   stopEnvironment: (id) => invoke(IpcChannel.envStop, id),
   rebuildEnvironment: (id) => invoke(IpcChannel.envRebuild, id),
+  resetEnvironment: (id) => invoke(IpcChannel.envReset, id),
   deleteEnvironment: (id) => invoke(IpcChannel.envDelete, id),
   cancelOperation: (id) => invoke(IpcChannel.envCancel, id),
   openInIde: (id, ide) => invoke(IpcChannel.envOpenIde, id, ide),

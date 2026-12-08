@@ -15,6 +15,7 @@ import type { DataTableHeader } from "carbon-components-svelte/src/DataTable/Dat
 import Add from "carbon-icons-svelte/lib/Add.svelte"
 import { push } from "svelte-spa-router"
 import DeleteEnvironmentModal from "../lib/components/DeleteEnvironmentModal.svelte"
+import ResetEnvironmentModal from "../lib/components/ResetEnvironmentModal.svelte"
 import IssueBar from "../lib/components/IssueBar.svelte"
 import NewEnvironmentModal from "../lib/components/NewEnvironmentModal.svelte"
 import StatusTag from "../lib/components/StatusTag.svelte"
@@ -30,6 +31,7 @@ import {
 
 let newOpen = $state(false)
 let deleting = $state<Environment | null>(null)
+let resetting = $state<Environment | null>(null)
 let query = $state("")
 
 // Re-render relative times once a minute.
@@ -154,6 +156,11 @@ function asEnv(row: unknown): Environment {
                 on:click={() => environments.rebuild(env.id)}
               />
               <OverflowMenuItem
+                text="Reset…"
+                disabled={env.state === "busy"}
+                on:click={() => (resetting = env)}
+              />
+              <OverflowMenuItem
                 text="Copy diagnostics"
                 on:click={() =>
                   attempt("Could not copy diagnostics", () =>
@@ -179,6 +186,7 @@ function asEnv(row: unknown): Environment {
 
 <NewEnvironmentModal bind:open={newOpen} />
 <DeleteEnvironmentModal bind:env={deleting} />
+<ResetEnvironmentModal bind:env={resetting} />
 
 <style>
   .sh-name {

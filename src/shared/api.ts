@@ -58,7 +58,14 @@ export interface OperationStep {
   detail?: string
 }
 
-export type OperationKind = "create" | "start" | "stop" | "rebuild" | "delete"
+export type OperationKind =
+  | "create"
+  | "start"
+  | "stop"
+  | "rebuild"
+  /** Rebuild from a fresh clone of the repository: the files are replaced. */
+  | "reset"
+  | "delete"
 
 export interface Operation {
   /** Our own id for this operation (not the Devsy task id). */
@@ -139,6 +146,10 @@ export interface LogLine {
   ts: string
   level: "info" | "warn" | "error"
   text: string
+  /** This line starts a run of an operation of this kind (its text is a heading). */
+  run?: OperationKind
+  /** This line ends the current run, with this outcome. */
+  outcome?: "succeeded" | "failed" | "cancelled"
 }
 
 // ---------------------------------------------------------------------------
@@ -312,6 +323,8 @@ export interface SiliconHarborApi {
   startEnvironment(id: string): Promise<void>
   stopEnvironment(id: string): Promise<void>
   rebuildEnvironment(id: string): Promise<void>
+  /** Deletes the environment's files and sets it up again from the repository. */
+  resetEnvironment(id: string): Promise<void>
   deleteEnvironment(id: string): Promise<void>
   cancelOperation(id: string): Promise<void>
   /** Opens a running environment in its IDE (or the given one, which then becomes its IDE). */
@@ -368,6 +381,7 @@ export const IpcChannel = {
   envStart: "env:start",
   envStop: "env:stop",
   envRebuild: "env:rebuild",
+  envReset: "env:reset",
   envDelete: "env:delete",
   envCancel: "env:cancel",
   envOpenIde: "env:open-ide",

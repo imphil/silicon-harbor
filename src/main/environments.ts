@@ -107,7 +107,7 @@ interface EnvRecord {
 }
 
 const IDES: IdeId[] = ["vscode", "bob", "codium"]
-const UP_KINDS: OperationKind[] = ["create", "start", "rebuild"]
+const UP_KINDS: OperationKind[] = ["create", "start", "rebuild", "reset"]
 const STATUS_BACKOFF_MAX_MS = 5 * 60_000
 /** Setup output lines shown per operation; the rest stays in Devsy's store. */
 const SETUP_LOG_MAX_LINES = 5000
@@ -286,8 +286,9 @@ export class EnvironmentService {
     if (!check.ok) throw new Error(`Invalid repository URL (${check.reason})`)
     const repoUrl = req.repoUrl.trim().replace(/\/+$/, "")
     const branch = req.branch?.trim() || undefined
-    const displayName = req.name?.trim() || undefined
-    const name = displayName ?? check.name
+    // Always passed: without a display name Devsy shows the id, which is
+    // lower case ("myName" would become "myname").
+    const name = req.name?.trim() || check.name
     const id = uniqueWorkspaceId(name, this.records.keys())
     const ide = req.ide ?? this.opts.settings().defaultIde
 
@@ -303,17 +304,17 @@ export class EnvironmentService {
       createRequest: { repoUrl, branch, name },
     }
     this.records.set(id, record)
-    this.submitCreate(record, displayName)
+    this.submitCreate(record)
     return { id }
   }
 
-  private submitCreate(record: EnvRecord, displayName?: string): void {
+  private submitCreate(record: EnvRecord): void {
     const req = record.createRequest
     if (!req) return
     this.runUp(record, "create", {
       source: req.branch ? `${req.repoUrl}@${req.branch}` : req.repoUrl,
       id: record.id,
-      displayName,
+      displayName: req.name,
       cloneIntoVolume: this.opts.cloneIntoVolume,
     })
   }
@@ -322,7 +323,13 @@ export class EnvironmentService {
     const r = this.require(id)
     if (!r.exists && r.createRequest) {
       // Creation failed before Devsy created a workspace: try again.
-      this.submitCreate(r, r.name !== r.id ? r.name : undefined)
+      this.submitCreate(r)
+      return
+    }
+    if (setupNeverFinished(this.opts.logs.read(id))) {
+      // Nobody worked in it yet: a fresh clone picks up fixes pushed to the
+      // repository since the failed attempt.
+      this.runUp(r, "create", { source: id, recreate: true, reset: true })
       return
     }
     this.runUp(r, "start", { source: id })
@@ -330,6 +337,14 @@ export class EnvironmentService {
 
   async rebuild(id: string): Promise<void> {
     this.runUp(this.require(id), "rebuild", { source: id, recreate: true })
+  }
+
+  async reset(id: string): Promise<void> {
+    this.runUp(this.require(id), "reset", {
+      source: id,
+      recreate: true,
+      reset: true,
+    })
   }
 
   async openInIde(id: string, ide?: IdeId): Promise<void> {
@@ -409,7 +424,9 @@ export class EnvironmentService {
     r.op = run
     r.lastOp = undefined
     r.lastUsedAt = this.now().toISOString()
-    this.log(r.id, "info", `── ${OP_TITLE[kind]} ${r.name} ──`)
+    this.log(r.id, "info", `── ${OP_TITLE[kind]} ${r.name} ──`, undefined, {
+      run: kind,
+    })
     this.emit()
     return run
   }
@@ -429,13 +446,17 @@ export class EnvironmentService {
       op.steps = cloneSteps(run.progress)
       r.op = undefined
       r.lastOp = undefined
-      this.log(r.id, "info", OP_DONE[op.kind])
+      this.log(r.id, "info", OP_DONE[op.kind], undefined, {
+        outcome: "succeeded",
+      })
     } else {
       const classified = classifyFailure(outcome.failure, { ide: r.ide })
       if (classified.cancelled || run.cancelRequested) {
         finishProgress(run.progress, "cancelled")
         op.state = "cancelled"
-        this.log(r.id, "warn", "Cancelled.")
+        this.log(r.id, "warn", "Cancelled.", undefined, {
+          outcome: "cancelled",
+        })
       } else {
         finishProgress(run.progress, "failed", classified.step)
         op.state = "failed"
@@ -444,6 +465,8 @@ export class EnvironmentService {
           r.id,
           "error",
           `${classified.error.title}. ${classified.error.message}`,
+          undefined,
+          { outcome: "failed" },
         )
       }
       op.steps = cloneSteps(run.progress)
@@ -955,11 +978,13 @@ export class EnvironmentService {
     level: LogLine["level"],
     text: string,
     ts?: string,
+    run?: Pick<LogLine, "run" | "outcome">,
   ): void {
     const line: LogLine = {
       ts: ts ?? this.now().toISOString(),
       level,
       text: keepColours(text),
+      ...run,
     }
     this.opts.logs.append(id, line)
     this.opts.onLog(id, line)
@@ -996,11 +1021,35 @@ export class EnvironmentService {
   }
 }
 
+/**
+ * Whether the log shows a setup that never succeeded since: no create, start,
+ * rebuild or reset run ended well after the last create run began. Logs from
+ * before runs were marked count as finished, so nobody's files are replaced.
+ */
+export function setupNeverFinished(lines: LogLine[]): boolean {
+  let pending = false
+  let current: OperationKind | undefined
+  for (const line of lines) {
+    if (line.run) {
+      current = line.run
+      if (current === "create") pending = true
+    } else if (
+      line.outcome === "succeeded" &&
+      current &&
+      UP_KINDS.includes(current)
+    ) {
+      pending = false
+    }
+  }
+  return pending
+}
+
 const OP_TITLE: Record<OperationKind, string> = {
   create: "Creating",
   start: "Starting",
   stop: "Stopping",
   rebuild: "Rebuilding",
+  reset: "Resetting",
   delete: "Deleting",
 }
 
@@ -1009,6 +1058,7 @@ const OP_DONE: Record<OperationKind, string> = {
   start: "Environment ready.",
   stop: "Environment stopped.",
   rebuild: "Environment rebuilt.",
+  reset: "Environment reset.",
   delete: "Environment deleted.",
 }
 

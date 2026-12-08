@@ -110,6 +110,8 @@ export interface UpArgs {
   ide?: string
   ideLaunch?: "auto" | "headless" | "skip"
   recreate?: boolean
+  /** With recreate: delete the sources and clone the repository again. */
+  reset?: boolean
   sshConfigPath?: string
   /**
    * --clone-into-volume (our Devsy fork): clone into a Docker volume instead of
@@ -190,6 +192,7 @@ export class DevsyClient {
     if (args.ide) cliArgs.push("--ide", args.ide)
     if (args.ideLaunch) cliArgs.push("--ide-launch", args.ideLaunch)
     if (args.recreate) cliArgs.push("--recreate")
+    if (args.reset) cliArgs.push("--reset")
     if (args.sshConfigPath) cliArgs.push("--ssh-config", args.sshConfigPath)
     if (args.cloneIntoVolume) cliArgs.push("--clone-into-volume")
     for (const secret of args.secrets ?? []) cliArgs.push("--secret", secret)

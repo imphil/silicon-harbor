@@ -50,6 +50,8 @@ test("create an environment: five steps, then running in the IDE", async () => {
 
   await url.fill("https://github.ibm.com/chipdev/core-rtl")
   await expect(page.getByTestId("options-summary")).toContainText("core-rtl")
+  // The IDE is chosen when opening, not when creating.
+  await expect(page.getByLabel("Open with")).toHaveCount(0)
   await page.getByRole("button", { name: "Create and open" }).click()
 
   await expect(page).toHaveURL(/#\/environments\/core-rtl$/)
@@ -63,6 +65,13 @@ test("create an environment: five steps, then running in the IDE", async () => {
     timeout: 15_000,
   })
   await expect(page.getByText("IBM Bob is open.")).toBeVisible()
+
+  // The other installed IDE is one click away.
+  await page.getByTestId("ide-menu").click()
+  await expect(
+    page.getByRole("menuitem", { name: "Open in VS Code" }),
+  ).toBeVisible()
+  await page.keyboard.press("Escape")
 
   await page.getByRole("tab", { name: "Log" }).click()
   await expect(page.getByTestId("log")).toContainText("Environment is ready")
@@ -108,6 +117,33 @@ test("registry sign-in expired: plain-language error, sign in and retry", async 
     timeout: 15_000,
   })
   await expect(page.getByRole("alert")).toHaveCount(0)
+
+  // The log shows the failed attempt folded away above the one that worked.
+  await page.getByRole("tab", { name: "Log" }).click()
+  const runs = page.getByTestId("log-run")
+  await expect(runs).toHaveCount(2)
+  await expect(runs.nth(0)).toContainText("Failed")
+  await expect(runs.nth(0)).toHaveAttribute("aria-expanded", "false")
+  await expect(runs.nth(1)).toContainText("Succeeded")
+  await expect(runs.nth(1)).toHaveAttribute("aria-expanded", "true")
+  const log = page.getByTestId("log")
+  await expect(log).toContainText("Environment is ready")
+  await expect(log).not.toContainText("expired")
+  await runs.nth(0).click()
+  await expect(log).toContainText("expired")
+})
+
+test("no scrollbar while the content fits the window", async () => {
+  const page = await openMock(launched, { scenario: "empty" })
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await expect(page.getByTestId("empty-state")).toBeVisible()
+  const overflow = await page.evaluate(
+    () =>
+      document.documentElement.scrollHeight -
+      document.documentElement.clientHeight,
+  )
+  expect(overflow).toBe(0)
+  await page.setViewportSize({ width: 960, height: 640 })
 })
 
 test("delete an environment after confirming", async () => {
@@ -161,7 +197,7 @@ test("IDE settings: one row per IDE, default choice and downloads", async () => 
   const bob = page.getByTestId("ide-bob")
   await expect(bob).toContainText("IBM Bob")
   await expect(bob).toContainText("Recommended")
-  await expect(bob).toContainText("1.0.3")
+  await expect(bob).toContainText("2.2.1")
   await expect(bob.getByLabel("Use by default")).toBeChecked()
 
   const vscode = page.getByTestId("ide-vscode")

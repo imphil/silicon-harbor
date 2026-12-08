@@ -9,9 +9,9 @@ Silicon Harbor or your IDE.
 1. On **Environments**, click **New environment**.
 2. Paste the repository's HTTPS address, the one you would use for `git clone`, for example
    `https://github.ibm.com/org/repo`.
-3. Optional, under **Options**: a **Branch** (default: the repository's default branch), a
-   **Name** (default: derived from the address) and the IDE to **Open with**.
-4. Click **Create and open**.
+3. Optional, under **Options**: a **Branch** (default: the repository's default branch) and a
+   **Name** (default: the repository's name).
+4. Click **Create and open**. The environment opens in your default IDE (**Settings › IDE**).
 
 Silicon Harbor shows the progress in five steps:
 
@@ -23,8 +23,12 @@ Silicon Harbor shows the progress in five steps:
 | Preparing the environment                | The repository's setup commands run, with your credentials available.                    |
 | Opening the IDE                          | IBM Bob, VS Code or VSCodium opens, connected to the environment.                        |
 
-The first environment from an image takes longest, since the image is downloaded once. The
-**Log** tab shows every line of output while it runs.
+The first environment from a container image takes longest, since the image is downloaded once.
+The **Log** tab shows every line of output while it runs.
+
+If the setup fails, fix what the message says and click **Retry**. As long as the environment
+never finished its setup, Retry starts from a fresh copy of the repository, so fixes pushed in the
+meantime (for example to `devcontainer.json`) are picked up.
 
 ## Work with environments
 
@@ -37,17 +41,21 @@ state such as **Starting…**, or **Problem**. Its main button does the obvious 
 
 The environment's own page has **Overview** and **Log** tabs and these actions:
 
-| Action            | What it does                                                                                                                                                           |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Open in …**     | Opens the IDE again.                                                                                                                                                   |
-| **Open terminal** | A terminal inside the environment.                                                                                                                                     |
-| **Stop**          | Stops the container; your files stay.                                                                                                                                  |
-| **Rebuild**       | Re-creates the environment from the repository's current definition. Your files in the repository are kept; anything installed by hand inside the environment is lost. |
-| **Delete…**       | Removes the environment from this computer. Changes you have not pushed are lost; the repository itself is not affected.                                               |
+| Action            | What it does                                                                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Open in …**     | Opens the IDE again. The menu next to it opens another installed IDE instead; the environment then opens there from now on.                                                                          |
+| **Open terminal** | A terminal inside the environment.                                                                                                                                                                   |
+| **Stop**          | Stops the container; your files stay.                                                                                                                                                                |
+| **Rebuild**       | Sets the environment up again from the definition in its files. Your files are kept; anything installed by hand inside the environment is lost.                                                      |
+| **Reset…**        | Like Rebuild, but first replaces the files with a fresh copy of the repository, for example to get fixes to the environment definition that were pushed since. Changes you have not pushed are lost. |
+| **Delete…**       | Removes the environment from this computer. Changes you have not pushed are lost; the repository itself is not affected.                                                                             |
+
+The **Log** tab keeps the output of every start, rebuild and setup attempt. The latest one is
+open; earlier ones are folded under a heading with their time and outcome and open with a click.
 
 ```{tip}
-Push your work regularly. Deleting an environment, and in some cases rebuilding it, loses what
-exists only inside it.
+Push your work regularly. Deleting or resetting an environment, and in some cases rebuilding it,
+loses what exists only inside it.
 ```
 
 ## Where your files are

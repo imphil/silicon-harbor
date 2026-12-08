@@ -1,5 +1,4 @@
 <script lang="ts">
-import type { IdeId } from "$shared/api"
 import { checkRepoUrl } from "$shared/repo-url"
 import {
   Accordion,
@@ -7,20 +6,16 @@ import {
   Modal,
   RadioButton,
   RadioButtonGroup,
-  Select,
-  SelectItem,
   TextInput,
 } from "carbon-components-svelte"
 import { push } from "svelte-spa-router"
-import { environments, settings } from "../stores"
-import { ideLabels, ideOrder } from "../view"
+import { environments } from "../stores"
 
 let { open = $bindable(false) }: { open?: boolean } = $props()
 
 let url = $state("")
 let branch = $state("")
 let name = $state("")
-let ide = $state<IdeId>("vscode")
 let submitting = $state(false)
 let touched = $state(false)
 
@@ -36,8 +31,7 @@ const derivedName = $derived(check.ok ? check.name : "")
 const summary = $derived(
   [
     branch.trim() || "Default branch",
-    name.trim() || derivedName || "Name from the address",
-    ideLabels[ide],
+    name.trim() || derivedName || "Named after the repository",
     "This computer",
   ].join(" · "),
 )
@@ -50,7 +44,6 @@ $effect(() => {
     name = ""
     touched = false
     submitting = false
-    ide = settings.value.defaultIde
   }
 })
 
@@ -62,7 +55,6 @@ async function create(): Promise<void> {
     repoUrl: url.trim(),
     branch: branch.trim() || undefined,
     name: name.trim() || undefined,
-    ide,
   })
   submitting = false
   if (!result) return
@@ -111,14 +103,9 @@ async function create(): Promise<void> {
           <TextInput
             id="sh-name"
             labelText="Name"
-            placeholder={derivedName || "Derived from the address"}
+            placeholder={derivedName || "Named after the repository"}
             bind:value={name}
           />
-          <Select id="sh-ide" labelText="Open with" bind:selected={ide}>
-            {#each ideOrder as id (id)}
-              <SelectItem value={id} text={ideLabels[id]} />
-            {/each}
-          </Select>
           <RadioButtonGroup
             legendText="Run on"
             name="sh-run-on"

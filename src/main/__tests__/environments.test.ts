@@ -5,7 +5,11 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import type { Environment, LogLine } from "../../shared/api"
 import { DevsyClient } from "../devsy/client"
-import { BusyError, EnvironmentService } from "../environments"
+import {
+  BusyError,
+  EnvironmentService,
+  setupNeverFinished,
+} from "../environments"
 import { LogStore } from "../log-store"
 import { DEFAULT_SETTINGS } from "../settings-store"
 import { type Fixture, FixtureCli, fixture } from "./fixtures"
@@ -246,6 +250,21 @@ describe("EnvironmentService", () => {
     ])
   })
 
+  it("keeps the repository's name as typed, also when derived", async () => {
+    const script = baseScript()
+      .set("workspace up", "i1-clone-fail-submit")
+      .set("workspace task logs", "i2-clone-fail-logs")
+    const { cli, service, env, until } = setup(script)
+    const { id } = await service.create({
+      repoUrl: "https://github.ibm.com/org/myName",
+    })
+    expect(id).toBe("myname")
+    expect(env(id)?.name).toBe("myName")
+    await until(() => env(id)?.state === "failed", "failed")
+    const up = cli.calls.find((c) => c[1] === "up") ?? []
+    expect(up[up.indexOf("--display-name") + 1]).toBe("myName")
+  })
+
   it("clones into a volume only when creating, if enabled", async () => {
     const script = baseScript()
       .set("workspace up", "i1-clone-fail-submit")
@@ -433,6 +452,46 @@ describe("EnvironmentService", () => {
     )
   })
 
+  it("retries a setup that never finished from a fresh clone", async () => {
+    const script = baseScript()
+      .set("workspace up", "a-up-submit")
+      .set("workspace task logs", "j2-image-fail-logs")
+      .set("workspace status", "j3-image-fail-status")
+    const { cli, service, env, until } = setup(script)
+    const { id } = await service.create({ repoUrl: REPO, name: "image-fail" })
+    script.set("workspace list", "j4-image-fail-list")
+    await until(() => env(id)?.operation?.state === "failed", "failed op")
+    await service.refreshList()
+    await service.startEnv(id)
+    await until(
+      () => cli.calls.filter((c) => c[1] === "up").length === 2,
+      "retry",
+    )
+    const retry = cli.calls.filter((c) => c[1] === "up")[1]
+    expect(retry.slice(0, 3)).toEqual(["workspace", "up", id])
+    expect(retry).toEqual(expect.arrayContaining(["--recreate", "--reset"]))
+    expect(env(id)?.operation?.kind).toBe("create")
+  })
+
+  it("resets an environment: recreated from a fresh clone", async () => {
+    const script = baseScript()
+      .set("workspace list", "d2-list-running")
+      .set("workspace status", "e2-status-running")
+      .set("workspace up", "a-up-submit")
+      .set("workspace task logs", "b-task-logs-follow")
+    const { cli, service, env, until } = setup(script)
+    await service.start()
+    await until(() => env("try-python")?.state === "running", "listed")
+    await service.reset("try-python")
+    await until(() => cli.calls.some((c) => c[1] === "up"), "reset")
+    expect(cli.calls.find((c) => c[1] === "up")).toEqual(
+      expect.arrayContaining(["try-python", "--recreate", "--reset"]),
+    )
+    expect(
+      env("try-python")?.operation?.steps.find((s) => s.id === "clone")?.state,
+    ).not.toBe("skipped")
+  })
+
   it("cancels through the task and reports the environment as not usable", async () => {
     const script = baseScript()
       .set(
@@ -530,5 +589,42 @@ describe("EnvironmentService", () => {
     await expect(
       service.create({ repoUrl: "git@github.ibm.com:a/b.git" }),
     ).rejects.toThrow(/ssh/)
+  })
+})
+
+describe("setupNeverFinished", () => {
+  const line = (extra: Partial<LogLine>): LogLine => ({
+    ts: "2026-12-08T08:00:00Z",
+    level: "info",
+    text: "",
+    ...extra,
+  })
+
+  it("is true only while no run succeeded after the last setup began", () => {
+    const failedSetup = [
+      line({ run: "create" }),
+      line({ level: "error", outcome: "failed" }),
+    ]
+    expect(setupNeverFinished(failedSetup)).toBe(true)
+    expect(
+      setupNeverFinished([
+        ...failedSetup,
+        line({ run: "rebuild" }),
+        line({ outcome: "succeeded" }),
+      ]),
+    ).toBe(false)
+    // A stop that succeeded proves nothing about the setup.
+    expect(
+      setupNeverFinished([
+        ...failedSetup,
+        line({ run: "stop" }),
+        line({ outcome: "succeeded" }),
+      ]),
+    ).toBe(true)
+  })
+
+  it("treats logs without runs as finished, so files are never replaced", () => {
+    expect(setupNeverFinished([line({ text: "── Creating x ──" })])).toBe(false)
+    expect(setupNeverFinished([])).toBe(false)
   })
 })

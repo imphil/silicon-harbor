@@ -122,9 +122,12 @@ describe("createMockApi", () => {
     expect((await settle(api)).map((e) => e.id)).not.toContain("core-rtl")
   })
 
-  it("refuses to open the IDE of a stopped environment", async () => {
+  it("starts a stopped environment to open it in another IDE", async () => {
     const api = createMockApi()
-    await expect(api.openInIde("scan-flows")).rejects.toThrow(/not running/)
+    await api.openInIde("scan-flows", "codium")
+    const env = await api.getEnvironment("scan-flows")
+    expect(env?.state).toBe("busy")
+    expect(env?.ide).toBe("codium")
   })
 
   it("fixes requirements and notifies listeners", async () => {

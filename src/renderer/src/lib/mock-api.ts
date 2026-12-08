@@ -169,9 +169,8 @@ function requirementsFor(
         id: "ide",
         title: "IDE",
         state: "ok",
-        version: "1.0.3",
-        detail: "IBM Bob",
-        ides: mockIdes({ bob: "1.0.3" }),
+        detail: "IBM Bob is ready.",
+        ides: mockIdes({ bob: "2.2.1" }),
       },
     ]
   }
@@ -268,9 +267,8 @@ function requirementsFor(
       id: "ide",
       title: "IDE",
       state: "ok",
-      version: "1.0.3",
-      detail: "IBM Bob, Visual Studio Code",
-      ides: mockIdes({ bob: "1.0.3", vscode: "1.106" }),
+      detail: "IBM Bob is ready. Also installed: Visual Studio Code.",
+      ides: mockIdes({ bob: "2.2.1", vscode: "1.106" }),
     },
   ]
 }
@@ -468,8 +466,9 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
     id: string,
     text: string,
     level: LogLine["level"] = "info",
+    run?: Pick<LogLine, "run" | "outcome">,
   ): void {
-    const line: LogLine = { ts: iso(), level, text }
+    const line: LogLine = { ts: iso(), level, text, ...run }
     const lines = logs.get(id) ?? []
     lines.push(line)
     logs.set(id, lines)
@@ -587,7 +586,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
         logs: ["Checking Rancher Desktop … ready"],
       },
     ]
-    if (kind === "create") {
+    if (kind === "create" || kind === "reset") {
       phases.push({
         step: "clone",
         ms: 1200,
@@ -602,9 +601,9 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
     phases.push(
       {
         step: "start",
-        ms: kind === "create" || kind === "rebuild" ? 2400 : 700,
+        ms: kind === "start" ? 700 : 2400,
         detail:
-          kind === "create" || kind === "rebuild"
+          kind !== "start"
             ? "Downloading icr.io/chipdev/base · 2.1 GB"
             : "Starting the environment",
         logs: ["Pulling icr.io/chipdev/base:2.1", "Starting the environment"],
@@ -659,9 +658,10 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
       start: "Starting",
       stop: "Stopping",
       rebuild: "Rebuilding",
+      reset: "Resetting",
       delete: "Deleting",
     }
-    log(env.id, `${verb[kind]} environment ${env.name}`)
+    log(env.id, `── ${verb[kind]} ${env.name} ──`, "info", { run: kind })
 
     const finish = (
       state: Operation["state"],
@@ -694,7 +694,9 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
               emitEnvs()
               return
             }
-            log(env.id, "Environment stopped")
+            log(env.id, "Environment stopped", "info", {
+              outcome: "succeeded",
+            })
             finish("succeeded", "stopped")
           },
           Math.round(900 * speed),
@@ -740,6 +742,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
                 env.id,
                 `ERROR ${phase.fail.title}: ${phase.fail.message}`,
                 "error",
+                { outcome: "failed" },
               )
               failOnce.delete(env.id)
               finish("failed", "failed", phase.fail)
@@ -748,7 +751,9 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
             step.state = "done"
             if (index === phases.length - 1) {
               env.lastUsedAt = iso()
-              log(env.id, "Environment is ready")
+              log(env.id, "Environment is ready", "info", {
+                outcome: "succeeded",
+              })
               finish("succeeded", "running")
             } else {
               emitEnvs()
@@ -813,7 +818,13 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
       for (let n = 2; envs.has(id); n++) id = `${base}-${n}`
       const env: Environment = {
         id,
-        name: req.name?.trim() || id,
+        name:
+          req.name?.trim() ||
+          req.repoUrl
+            .split("/")
+            .pop()
+            ?.replace(/\.git$/, "") ||
+          id,
         repoUrl: req.repoUrl.trim(),
         branch: req.branch?.trim() || undefined,
         ide: req.ide ?? settings.defaultIde,
@@ -854,6 +865,12 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
       startOperation(env, "rebuild")
     },
 
+    async resetEnvironment(id) {
+      const env = requireEnv(id)
+      assertIdle(env)
+      startOperation(env, "reset")
+    },
+
     async deleteEnvironment(id) {
       const env = requireEnv(id)
       const run = running.get(id)
@@ -876,16 +893,18 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
       env.operation.error = ERRORS.cancelled
       env.operation.finishedAt = iso()
       env.state = run.cancelState
-      log(id, "Operation cancelled", "warn")
+      log(id, "Operation cancelled", "warn", { outcome: "cancelled" })
       emitEnvs()
     },
 
     async openInIde(id, ide?: IdeId) {
       const env = requireEnv(id)
-      if (env.state !== "running") {
-        throw new Error(`${env.name} is not running. Start it first.`)
-      }
+      assertIdle(env)
       if (ide) env.ide = ide
+      if (env.state !== "running") {
+        startOperation(env, "start")
+        return
+      }
       env.lastUsedAt = iso()
       log(id, `Opening ${ideLabels[env.ide]}`)
       emitEnvs()

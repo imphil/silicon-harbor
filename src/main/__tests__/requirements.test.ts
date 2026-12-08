@@ -663,8 +663,7 @@ describe("IDE", () => {
       id: "ide",
       title: "IDE",
       state: "ok",
-      version: "1.105.1",
-      detail: "VSCodium, Visual Studio Code",
+      detail: "VSCodium is ready. Also installed: Visual Studio Code.",
       ides: [
         {
           id: "bob",
@@ -698,15 +697,18 @@ describe("IDE", () => {
     const host = new FakeHost({
       platform: "darwin",
       files: { [bob]: "", [codium]: "" },
-      commands: { [`${bob} --version`]: ok("1.2.3\n") },
+      commands: { [`${bob} --version`]: ok("1.126.0+bob2.2.1\nabc\nx64\n") },
     })
-    expect(
-      await ide.check(fakeContext(host, { settings: { defaultIde: "bob" } })),
-    ).toMatchObject({
+    const status = await ide.check(
+      fakeContext(host, { settings: { defaultIde: "bob" } }),
+    )
+    expect(status).toMatchObject({
       state: "ok",
-      version: "1.2.3",
-      detail: "IBM Bob, VSCodium",
+      detail: "IBM Bob is ready. Also installed: VSCodium.",
     })
+    expect(status.version).toBeUndefined()
+    // Bob's version, not the VS Code version it is built on.
+    expect(status.ides?.find((i) => i.id === "bob")?.version).toBe("2.2.1")
   })
 
   it("makes the only installed IDE the default, without a warning", async () => {
@@ -718,8 +720,7 @@ describe("IDE", () => {
     const ctx = fakeContext(host, { settings: { defaultIde: "bob" } })
     expect(await ide.check(ctx)).toMatchObject({
       state: "ok",
-      version: "1.106.0",
-      detail: "Visual Studio Code",
+      detail: "Visual Studio Code is ready.",
     })
     expect(ctx.settings().defaultIde).toBe("vscode")
   })
@@ -732,7 +733,7 @@ describe("IDE", () => {
     const ctx = fakeContext(host)
     expect(await ide.check(ctx)).toMatchObject({
       state: "ok",
-      detail: "IBM Bob",
+      detail: "IBM Bob is ready.",
     })
     expect(ctx.settings().defaultIde).toBe("bob")
   })

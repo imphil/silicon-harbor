@@ -68,6 +68,12 @@ export class EnvironmentStore {
     )
   }
 
+  reset(id: string) {
+    return attempt("Could not reset the environment", () =>
+      this.api().resetEnvironment(id),
+    )
+  }
+
   remove(id: string) {
     return attempt("Could not delete the environment", () =>
       this.api().deleteEnvironment(id),

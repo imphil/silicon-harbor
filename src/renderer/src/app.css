@@ -6,6 +6,9 @@ body {
 
 body {
   font-family: "IBM Plex Sans", system-ui, sans-serif;
+  /* Keeps the content's top margin (below the fixed header) inside the body;
+     collapsed through it, the page was always 3rem taller than the window. */
+  display: flow-root;
 }
 
 .sh-page {

@@ -38,6 +38,20 @@ interface Rule {
 const has = (text: string, ...patterns: RegExp[]) =>
   patterns.some((p) => p.test(text))
 
+/** Messages of curl, dnf, pip, npm and Go when the network lets them down. */
+const NETWORK_TROUBLE = [
+  /could not resolve host/i,
+  /temporary failure in name resolution/i,
+  /name or service not known/i,
+  /no such host/i,
+  /network is unreachable/i,
+  /connection timed out/i,
+  /connection reset by peer/i,
+  /tls handshake timeout/i,
+  /i\/o timeout/i,
+  /\bETIMEDOUT\b|\bECONNRESET\b|\bEAI_AGAIN\b/,
+]
+
 const RULES: Rule[] = [
   {
     code: "socket-path-too-long",
@@ -107,6 +121,21 @@ const RULES: Rule[] = [
       message:
         "The image named in the repository's devcontainer.json could not be found. Check the repository's environment definition.",
       action: "copy-diagnostics",
+    }),
+    step: "start",
+  },
+  {
+    code: "build-failed",
+    test: ({ text }) => has(text, /failed to build image/i, /failed to solve/i),
+    build: (input) => ({
+      title: "The container image could not be built",
+      message: has(
+        [input.message, input.hint, ...(input.logErrors ?? [])].join("\n"),
+        ...NETWORK_TROUBLE,
+      )
+        ? "A server could not be reached while building the container image, probably a network problem. Check your connection (VPN), then retry."
+        : "Building the container image from the repository's environment definition failed. The log shows why. Retry, or ask the repository's maintainers if it keeps failing.",
+      action: "retry",
     }),
     step: "start",
   },
