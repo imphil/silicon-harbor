@@ -48,12 +48,6 @@ export function provider(id: ProviderId): SidecarProvider {
 /** Every intercepted host; the CA is constrained to exactly these. */
 export const INTERCEPTED_HOSTS = PROVIDERS.flatMap((p) => p.hosts)
 
-/**
- * The user-defined bridge network environments are on (Docker's embedded
- * DNS follows the host's, e.g. a VPN's servers). Devsy creates it if missing.
- */
-export const NETWORK = "electric-vapor-network"
-
 /** Every environment's host name ends in this (some tools want ibm.com). */
 export const HOSTNAME_SUFFIX = ".silicon-harbor.ibm.com"
 
@@ -105,7 +99,12 @@ export interface ProxyConfig {
   ca: string
   /** Extra certificates the sidecar trusts for the real servers. */
   upstreamCAs?: string
-  network: string
+  /**
+   * The user-defined bridge network of the holder. Unset in the app: Devsy's
+   * own (`devsy-credential-proxy`), which it creates and labels. Tests set
+   * their own.
+   */
+  network?: string
   hostname: string
   hosts: Array<{
     name: string
@@ -141,7 +140,7 @@ export function buildProxyConfig(p: {
   return {
     ca: p.root,
     ...(p.upstreamCAs ? { upstreamCAs: p.upstreamCAs } : {}),
-    network: p.network ?? NETWORK,
+    ...(p.network ? { network: p.network } : {}),
     hostname: hostnameFor(p.workspaceId),
     hosts: PROVIDERS.flatMap((provider) =>
       provider.hosts.map((name) => ({

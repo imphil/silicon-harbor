@@ -57,8 +57,10 @@ issued for another host.
 - Every intercepted host stays in the configuration, also without a token: the provider then gets its own
   placeholder as header value, which the service rejects as it would the passed-through placeholder. So a sign-in,
   sign-out or Artifactory setup only changes credential values (a `credential sync`), never the configuration.
-- The configuration names the network (`electric-vapor-network`) and the host name
-  (`<workspace id>.silicon-harbor.ibm.com`, shortened to Linux's 64 bytes), which Devsy gives the holder.
+- The configuration names the host name (`<workspace id>.silicon-harbor.ibm.com`, shortened to Linux's 64 bytes),
+  which Devsy gives the holder. It names no network: the holder joins Devsy's own `devsy-credential-proxy`, which
+  Devsy creates and labels (tests pass their own). Until December 2026 it was `electric-vapor-network`, shared with
+  the legacy setup.
 - The proxy configuration is about 5 KB. Windows Credential Manager takes at most 2560 bytes per entry and macOS
   about 2000 (go-keyring); Devsy's keyring backend stores longer values in chunks (fork, phw.12).
 - Values reach Devsy through `devsy secret set NAME --stdin`, never a command line. The keychain entry is not
@@ -101,8 +103,6 @@ The GitHub CLI (gh) on the host is the only GitHub sign-in, on every platform.
 
 GitHub can't issue short-lived tokens for an OAuth app, so every sidecar gets gh's token itself. It follows a new
 sign-in within a minute.
-
-
 
 ### Sign-in
 

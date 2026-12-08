@@ -351,7 +351,7 @@ describe("credential service", () => {
     expect(store.values.get("SH_PLACEHOLDER_GITHUB")).toBe(GITHUB_PLACEHOLDER)
     expect(store.values.get("SH_CA")).toContain("BEGIN CERTIFICATE")
     const cfg = config(store, "my-ws")
-    expect(cfg.network).toBe("electric-vapor-network")
+    expect(cfg.network).toBeUndefined() // Devsy's own network
     expect(cfg.hostname).toBe("my-ws.silicon-harbor.ibm.com")
     expect(cfg.ca).toBe(store.values.get("SH_CA"))
     expect(cfg.hosts.map((h) => [h.name, h.credential])).toEqual([

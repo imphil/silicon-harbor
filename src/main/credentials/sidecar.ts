@@ -72,7 +72,7 @@ export interface SidecarsDeps {
   tokens: ArtifactoryTokens
   github: GitHubToken
   control: SidecarControl
-  /** The environments' network; default NETWORK (tests use their own). */
+  /** The environments' network; default Devsy's own (tests use their own). */
   network?: string
   /**
    * Certificates (PEM) the sidecars trust for the real servers besides the

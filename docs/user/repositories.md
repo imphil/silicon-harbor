@@ -218,8 +218,8 @@ jobs.
 
 The environment shares its network with the sidecar, which Silicon Harbor sets up:
 
-- It is on the `electric-vapor-network` Docker network (Silicon Harbor creates it if needed), so
-  it uses Docker's DNS and reaches other containers on that network by name.
+- It is on the `devsy-credential-proxy` Docker network (created when needed), like every other
+  environment, so it uses Docker's DNS and reaches other containers on that network by name.
 - Its host name is `<environment id>.silicon-harbor.ibm.com`.
 - Devsy ignores the options of `devcontainer.json` that would set these, with a warning in the log:
   `appPort`, and in `runArgs` `--network`, `--network-alias`, `--hostname`, `-p`, `-P`, `--expose`,
