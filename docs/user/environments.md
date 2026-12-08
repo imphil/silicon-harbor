@@ -43,7 +43,7 @@ The environment's own page has **Overview** and **Log** tabs and these actions:
 
 | Action            | What it does                                                                                                                                                                                         |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Open in …**     | Opens the IDE again. The menu next to it opens another installed IDE instead; the environment then opens there from now on.                                                                          |
+| **Open in …**     | Opens the IDE again. The menu next to it (and the list's **More actions**) opens another installed IDE instead; the environment then opens there from now on.                                        |
 | **Open terminal** | A terminal inside the environment.                                                                                                                                                                   |
 | **Stop**          | Stops the container; your files stay.                                                                                                                                                                |
 | **Rebuild**       | Sets the environment up again from the definition in its files. Your files are kept; anything installed by hand inside the environment is lost.                                                      |

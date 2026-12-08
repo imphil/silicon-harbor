@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Environment } from "$shared/api"
+import type { Environment, IdeId } from "$shared/api"
 import {
   Button,
   DataTable,
@@ -19,7 +19,7 @@ import ResetEnvironmentModal from "../lib/components/ResetEnvironmentModal.svelt
 import IssueBar from "../lib/components/IssueBar.svelte"
 import NewEnvironmentModal from "../lib/components/NewEnvironmentModal.svelte"
 import StatusTag from "../lib/components/StatusTag.svelte"
-import { attempt, environments } from "../lib/stores"
+import { attempt, environments, requirements } from "../lib/stores"
 import { api } from "../lib/api"
 import {
   ideLabel,
@@ -65,6 +65,18 @@ function runPrimary(env: Environment): void {
     void environments.start(env.id)
     void push(`/environments/${encodeURIComponent(env.id)}`)
   } else void push(`/environments/${encodeURIComponent(env.id)}`)
+}
+
+/** The other installed IDEs, for an environment that can be opened. */
+function otherIdes(env: Environment): IdeId[] {
+  if (env.state !== "running" && env.state !== "stopped") return []
+  return requirements.installedIdes.filter((i) => i !== env.ide)
+}
+
+function openIn(env: Environment, ide: IdeId): void {
+  void environments.openInIde(env.id, ide)
+  // Starting takes a while: show its progress, as "Start" does.
+  if (env.state !== "running") void push(detailHref(env).slice(1))
 }
 
 function asEnv(row: unknown): Environment {
@@ -136,7 +148,14 @@ function asEnv(row: unknown): Environment {
               {primaryAction(env).label}
             </Button>
             <OverflowMenu flipped iconDescription={`More actions for ${env.name}`}>
+              {#each otherIdes(env) as other (other)}
+                <OverflowMenuItem
+                  text={`Open in ${ideLabel(other)}`}
+                  on:click={() => openIn(env, other)}
+                />
+              {/each}
               <OverflowMenuItem
+                hasDivider={otherIdes(env).length > 0}
                 text="Open terminal"
                 disabled={env.state !== "running"}
                 on:click={() => environments.openTerminal(env.id)}

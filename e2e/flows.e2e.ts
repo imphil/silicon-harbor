@@ -161,6 +161,21 @@ test("no scrollbar in a default-sized window", async () => {
   await empty.setViewportSize({ width: 960, height: 640 })
 })
 
+test("open an environment in another IDE from the list", async () => {
+  const page = await openMock(launched, { scenario: "default" })
+  const row = page.locator("tr", { hasText: "core-rtl" })
+  await expect(row).toContainText("VS Code")
+  await page.getByRole("button", { name: "More actions for core-rtl" }).click()
+  await expect(
+    page.getByRole("menuitem", { name: "Open in VS Code" }),
+  ).toHaveCount(0)
+  await page.getByRole("menuitem", { name: "Open in IBM Bob" }).click()
+  await expect(row).toContainText("IBM Bob")
+  await expect(
+    row.getByRole("button", { name: "Open in IBM Bob" }),
+  ).toBeVisible()
+})
+
 test("delete an environment after confirming", async () => {
   const page = await openMock(launched, { scenario: "default" })
 
