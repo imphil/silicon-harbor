@@ -125,10 +125,10 @@ describe("shortRepo and matchesSearch", () => {
     )
   })
 
-  it("searches name, repository and branch case-insensitively", () => {
+  it("searches name and repository case-insensitively, not the branch", () => {
     expect(matchesSearch(base, "CORE")).toBe(true)
     expect(matchesSearch(base, "chipdev")).toBe(true)
-    expect(matchesSearch(base, "main")).toBe(true)
+    expect(matchesSearch(base, "main")).toBe(false)
     expect(matchesSearch(base, "")).toBe(true)
     expect(matchesSearch(base, "dft")).toBe(false)
   })

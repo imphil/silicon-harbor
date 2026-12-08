@@ -173,11 +173,12 @@ export function shortRepo(url: string): string {
   return url.replace(/^https?:\/\//, "").replace(/\.git$/, "")
 }
 
-/** Case-insensitive search over name, repository and branch. */
+/**
+ * Case-insensitive search over name and repository. Not the branch: the one
+ * an environment was created with need not be the one checked out now.
+ */
 export function matchesSearch(env: Environment, query: string): boolean {
   const q = query.trim().toLowerCase()
   if (!q) return true
-  return [env.name, env.repoUrl, env.branch ?? ""].some((v) =>
-    v.toLowerCase().includes(q),
-  )
+  return [env.name, env.repoUrl].some((v) => v.toLowerCase().includes(q))
 }

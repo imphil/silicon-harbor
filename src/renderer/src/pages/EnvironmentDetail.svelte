@@ -123,7 +123,7 @@ function formatDate(iso: string | undefined): string {
           <StatusTag {env} />
         </div>
         <p class="sh-muted">
-          {env.repoUrl.replace(/^https:\/\//, "")} · {env.branch ?? "Default branch"} ·
+          {env.repoUrl.replace(/^https:\/\//, "")} ·
           {ideLabel(env.ide)} · This computer
         </p>
       </div>
@@ -209,12 +209,6 @@ function formatDate(iso: string | undefined): string {
                   <StructuredListRow>
                     <StructuredListCell noWrap>Repository</StructuredListCell>
                     <StructuredListCell>{env.repoUrl}</StructuredListCell>
-                  </StructuredListRow>
-                  <StructuredListRow>
-                    <StructuredListCell noWrap>Branch</StructuredListCell>
-                    <StructuredListCell>
-                      <span class="sh-mono">{env.branch ?? "Default branch"}</span>
-                    </StructuredListCell>
                   </StructuredListRow>
                   <StructuredListRow>
                     <StructuredListCell noWrap>IDE</StructuredListCell>

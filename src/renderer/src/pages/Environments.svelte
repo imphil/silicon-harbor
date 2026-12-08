@@ -43,7 +43,6 @@ $effect(() => {
 
 const headers: DataTableHeader<Environment>[] = [
   { key: "name", value: "Name" },
-  { key: "branch", value: "Branch" },
   { key: "ide", value: "IDE" },
   { key: "state", value: "Status" },
   { key: "lastUsedAt", value: "Last used" },
@@ -125,8 +124,6 @@ function asEnv(row: unknown): Environment {
             <a href={detailHref(env)}><strong>{env.name}</strong></a>
             <span class="sh-muted sh-small">{shortRepo(env.repoUrl)}</span>
           </div>
-        {:else if cell.key === "branch"}
-          <span class="sh-mono sh-small">{env.branch ?? "Default branch"}</span>
         {:else if cell.key === "ide"}
           {ideLabel(env.ide)}
         {:else if cell.key === "state"}
