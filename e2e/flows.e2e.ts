@@ -133,17 +133,32 @@ test("registry sign-in expired: plain-language error, sign in and retry", async 
   await expect(log).toContainText("expired")
 })
 
-test("no scrollbar while the content fits the window", async () => {
-  const page = await openMock(launched, { scenario: "empty" })
-  await page.setViewportSize({ width: 1600, height: 1000 })
-  await expect(page.getByTestId("empty-state")).toBeVisible()
-  const overflow = await page.evaluate(
-    () =>
-      document.documentElement.scrollHeight -
-      document.documentElement.clientHeight,
-  )
-  expect(overflow).toBe(0)
-  await page.setViewportSize({ width: 960, height: 640 })
+test("no scrollbar in a default-sized window", async () => {
+  const empty = await openMock(launched, { scenario: "empty" })
+  await empty.setViewportSize({ width: 1600, height: 1000 })
+  await expect(empty.getByTestId("empty-state")).toBeVisible()
+  const overflow = () =>
+    empty.evaluate(
+      () =>
+        document.documentElement.scrollHeight -
+        document.documentElement.clientHeight,
+    )
+  expect(await overflow()).toBe(0)
+
+  // The window opens with 900 px of page height where the screen allows;
+  // pages fit into 800 px, too (scaled screens).
+  await empty.setViewportSize({ width: 1200, height: 800 })
+  for (const route of [
+    "/",
+    "/settings/computer",
+    "/settings/ide",
+    "/environments/core-rtl",
+  ]) {
+    const page = await openMock(launched, { platform: "linux", route })
+    await expect(page.locator("h1").first()).toBeVisible()
+    expect(await overflow(), route).toBe(0)
+  }
+  await empty.setViewportSize({ width: 960, height: 640 })
 })
 
 test("delete an environment after confirming", async () => {

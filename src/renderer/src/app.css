@@ -13,7 +13,9 @@ body {
 
 .sh-page {
   max-width: 75rem;
-  padding: 2rem 1rem;
+  /* Carbon's content area has 2rem of padding already; more above and below
+     made most pages scroll in a default-sized window. */
+  padding: 0 1rem;
   margin: 0 auto;
 }
 

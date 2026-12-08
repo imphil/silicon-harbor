@@ -214,8 +214,7 @@ function requirementsFor(
         id: "ide",
         title: "IDE",
         state: "ok",
-        version: "1.105",
-        detail: "VSCodium",
+        detail: "VSCodium is ready.",
         ides: mockIdes({ codium: "1.105" }),
       },
     ]

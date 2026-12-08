@@ -8,6 +8,7 @@ import {
   ipcMain,
   Menu,
   powerMonitor,
+  screen,
   shell,
 } from "electron"
 import windowIcon from "../../build/icons/256x256.png?asset"
@@ -260,9 +261,13 @@ function appInfo(): AppInfo {
 }
 
 function createWindow(): void {
+  // Sizes of the page, without the window frame: tall enough for every page
+  // without a scrollbar, but never larger than the screen.
+  const area = screen.getPrimaryDisplay().workAreaSize
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    useContentSize: true,
+    width: Math.max(960, Math.min(1200, area.width - 40)),
+    height: Math.max(640, Math.min(900, area.height - 80)),
     minWidth: 960,
     minHeight: 640,
     show: false,
