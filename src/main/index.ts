@@ -32,6 +32,7 @@ import {
   buildCliEnv,
   defaultDevsyHome,
   executableSearchPath,
+  withDockerEngine,
 } from "./devsy/env.js"
 import { CliRunner } from "./devsy/runner.js"
 import { devsyBinaryPath } from "./devsy-path.js"
@@ -71,11 +72,13 @@ function startBackend(): void {
   // a PATH changed at runtime don't see it, explicitly on the Devsy CLI's.
   const binDir = userBinDir(process.platform, homedir(), process.env)
   const info = appInfo()
+  // A DOCKER_HOST aimed at Podman is replaced for our processes only.
+  const hostEnv = withDockerEngine(process.env, process.platform)
   runner = new CliRunner({
     // A missing binary surfaces as a failed operation with a clear message.
     binaryPath: info.devsyPath ?? "devsy",
     env: buildCliEnv({
-      hostEnv: process.env,
+      hostEnv,
       platform: process.platform,
       homeDir: homedir(),
       devsyHome,
@@ -96,7 +99,7 @@ function startBackend(): void {
     userName: currentUserName(),
     // GUI apps on macOS get a minimal PATH; find Homebrew/Rancher tools.
     env: {
-      ...process.env,
+      ...hostEnv,
       PATH: executableSearchPath(
         process.env.PATH ?? "",
         process.platform,

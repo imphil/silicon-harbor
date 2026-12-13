@@ -254,6 +254,87 @@ describe("container engine: Docker Engine (Linux)", () => {
     })
   })
 
+  it("warns when dockerd runs but is not enabled in systemd", async () => {
+    const host = linuxHost({
+      "/usr/bin/docker info --format {{.ServerVersion}}": ok("29.1.0\n"),
+      "/usr/bin/docker context inspect --format {{.Endpoints.docker.Host}}": ok(
+        "unix:///var/run/docker.sock\n",
+      ),
+      "systemctl is-enabled docker.service docker.socket": {
+        code: 1,
+        stdout: "disabled\ndisabled\n",
+        stderr: "",
+      },
+      "id -nG": ok("dev docker"),
+    })
+    const ctx = fakeContext(host)
+    expect(await linuxDocker.check(ctx)).toMatchObject({
+      state: "warn",
+      version: "29.1.0",
+      fix: { label: "Enable" },
+    })
+    expect(await linuxDocker.fix?.(ctx)).toBeUndefined()
+    expect(host.elevatedRuns).toEqual([
+      "/bin/sh -c systemctl enable --now docker",
+    ])
+  })
+
+  it("is ok when dockerd is started on demand by docker.socket", async () => {
+    const host = linuxHost({
+      "/usr/bin/docker info --format {{.ServerVersion}}": ok("29.1.0\n"),
+      "systemctl is-enabled docker.service docker.socket": ok(
+        "disabled\nenabled\n",
+      ),
+    })
+    expect(await linuxDocker.check(fakeContext(host))).toMatchObject({
+      state: "ok",
+    })
+  })
+
+  it("warns when the docker context points the docker CLI at Podman", async () => {
+    const sock = "unix:///run/user/1000/podman/podman.sock"
+    const host = new FakeHost({
+      platform: "linux",
+      userName: "dev",
+      path: { docker: "/usr/bin/docker", dockerd: "/usr/bin/dockerd" },
+      files: { "/etc/os-release": fedora },
+      commands: {
+        "/usr/bin/docker info --format {{.ServerVersion}}": ok("5.7.0\n"),
+        "/usr/bin/docker context inspect --format {{.Endpoints.docker.Host}}":
+          ok(`${sock}\n`),
+        "systemctl is-enabled docker.service docker.socket": {
+          code: 1,
+          stdout: "disabled\ndisabled\n",
+          stderr: "",
+        },
+        "id -nG": ok("dev wheel"),
+      },
+    })
+    const ctx = fakeContext(host)
+    const status = await linuxDocker.check(ctx)
+    expect(status).toMatchObject({
+      state: "warn",
+      fix: { label: "Enable Docker Engine", needsRelogin: true },
+    })
+    expect(status.detail).toContain("docker context")
+    expect(status.detail).toContain("not enabled")
+    expect(await linuxDocker.fix?.(ctx)).toEqual({ needsRelogin: true })
+    expect(host.elevatedRuns).toEqual([
+      "/bin/sh -c systemctl enable --now docker && usermod -aG docker 'dev'",
+    ])
+  })
+
+  it("warns when docker is the podman-docker shim", async () => {
+    const host = linuxHost({
+      "/usr/bin/docker info --format {{.ServerVersion}}": ok("5.7.0\n"),
+      "/usr/bin/docker --version": ok("podman version 5.7.0\n"),
+    })
+    const status = await linuxDocker.check(fakeContext(host))
+    expect(status.state).toBe("warn")
+    expect(status.detail).toContain("podman-docker")
+    expect(status.fix).toBeUndefined()
+  })
+
   it("refuses unexpected user names instead of passing them to a shell", async () => {
     const host = linuxHost({}, fedora, false)
     host.userName = "dev'; rm -rf /"
