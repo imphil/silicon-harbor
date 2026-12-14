@@ -214,6 +214,21 @@ user's computer. Git, gh, pip, npm and the other tools can use github.ibm.com an
 every lifecycle command, `postAttachCommand` included, in the IDE, in terminals and in background
 jobs.
 
+## initializeCommand and the container engine
+
+Silicon Harbor runs environments on Docker (Docker Engine on Linux), also on computers that have
+Podman too. `initializeCommand` runs with `CONTAINER_ENGINE=docker` in its environment, whatever the
+user has set. A script that picks an engine itself, for example Podman when it is installed, should
+use this variable when it is set:
+
+```sh
+# your own detection only for runs outside Silicon Harbor
+if [ -z "${CONTAINER_ENGINE:-}" ]; then
+  if command -v podman >/dev/null; then CONTAINER_ENGINE=podman; else CONTAINER_ENGINE=docker; fi
+fi
+"$CONTAINER_ENGINE" pull "$IMAGE"
+```
+
 ## Network, host name and ports
 
 The environment shares its network with the sidecar, which Silicon Harbor sets up:

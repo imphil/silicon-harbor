@@ -104,6 +104,10 @@ export function buildCliEnv(input: CliEnvInput): NodeJS.ProcessEnv {
   env.LANG = "C"
   env.DEVSY_UI = "true"
   env.DEVSY_HOME = input.devsyHome
+  // Devsy drives the docker CLI everywhere (Docker Engine on Linux), and
+  // initializeCommand inherits this environment. Scripts that pick an engine
+  // themselves (Podman first, say) read this; the user's own value is ignored.
+  env.CONTAINER_ENGINE = "docker"
   return { ...env, ...input.extra }
 }
 

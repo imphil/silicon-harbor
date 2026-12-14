@@ -53,6 +53,17 @@ describe("buildCliEnv", () => {
     })
   })
 
+  it("tells initializeCommand to use docker, whatever the user set", () => {
+    expect(env.CONTAINER_ENGINE).toBe("docker")
+    const podman = buildCliEnv({
+      hostEnv: { PATH: "/usr/bin", CONTAINER_ENGINE: "podman" },
+      platform: "linux",
+      homeDir: "/home/u",
+      devsyHome: "/home/u/.silicon-harbor",
+    })
+    expect(podman.CONTAINER_ENGINE).toBe("docker")
+  })
+
   it("keeps Windows' differently-cased Path", () => {
     const win = buildCliEnv({
       hostEnv: { Path: "C:\\Windows", SystemRoot: "C:\\Windows" },
