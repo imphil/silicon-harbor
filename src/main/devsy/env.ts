@@ -104,7 +104,31 @@ export function buildCliEnv(input: CliEnvInput): NodeJS.ProcessEnv {
   env.LANG = "C"
   env.DEVSY_UI = "true"
   env.DEVSY_HOME = input.devsyHome
+  // Devsy drives the docker CLI everywhere (Docker Engine on Linux), and
+  // initializeCommand inherits this environment. Scripts that pick an engine
+  // themselves (Podman first, say) read this; the user's own value is ignored.
+  env.CONTAINER_ENGINE = "docker"
   return { ...env, ...input.extra }
+}
+
+/** The system (rootful) dockerd that systemd runs on Linux. */
+export const SYSTEM_DOCKER_HOST = "unix:///var/run/docker.sock"
+
+/**
+ * Linux: Silicon Harbor runs on Docker Engine. When the user's DOCKER_HOST
+ * points at Podman (common where Podman is the default engine), our own
+ * processes (Devsy, which also starts the sidecars, and the setup checks) use
+ * the system dockerd instead. The user's environment stays as it is, so their
+ * own Podman tooling keeps working. DOCKER_CONTEXT is dropped too, so it
+ * cannot pull the docker CLI back to another endpoint.
+ */
+export function withDockerEngine(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  if (platform !== "linux" || !/podman/i.test(env.DOCKER_HOST ?? "")) return env
+  const { DOCKER_CONTEXT: _context, ...rest } = env
+  return { ...rest, DOCKER_HOST: SYSTEM_DOCKER_HOST }
 }
 
 /**

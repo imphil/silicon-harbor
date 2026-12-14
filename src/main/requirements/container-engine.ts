@@ -273,8 +273,95 @@ export async function isFedora(host: Host): Promise<boolean> {
   return id === "fedora" || like.split(/\s+/).includes("fedora")
 }
 
+/** Socket paths of the system (rootful) dockerd that systemd manages. */
+const SYSTEM_SOCKETS = new Set([
+  "unix:///var/run/docker.sock",
+  "unix:///run/docker.sock",
+])
+
+/** `systemctl is-enabled` answers that mean "starts at boot or on demand". */
+const ENABLED_LIKE = new Set([
+  "enabled",
+  "enabled-runtime",
+  "static",
+  "indirect",
+  "generated",
+  "alias",
+  "linked",
+  "linked-runtime",
+])
+
+/**
+ * Whether systemd starts dockerd at boot (docker.service) or on first use
+ * (docker.socket). "unknown" when systemctl gives no usable answer (no
+ * systemd, no unit), so we never warn on a guess.
+ */
+async function dockerdEnabled(
+  host: Host,
+): Promise<"enabled" | "disabled" | "unknown"> {
+  const res = await host.run("systemctl", [
+    "is-enabled",
+    "docker.service",
+    "docker.socket",
+  ])
+  const answers = res.stdout.split(/\s+/).filter(Boolean)
+  if (answers.length === 0) return "unknown"
+  return answers.some((a) => ENABLED_LIKE.has(a)) ? "enabled" : "disabled"
+}
+
+/** The endpoint the docker CLI talks to (DOCKER_HOST or the docker context). */
+async function dockerEndpoint(host: Host, docker: string): Promise<string> {
+  const res = await host.run(docker, [
+    "context",
+    "inspect",
+    "--format",
+    "{{.Endpoints.docker.Host}}",
+  ])
+  return res.code === 0 ? res.stdout.trim() : ""
+}
+
+/**
+ * How the docker CLI reaches Podman, if it does: the endpoint (docker context,
+ * or a DOCKER_HOST the app did not replace) is a Podman socket, `docker` is
+ * the podman-docker shim, or the answering engine calls itself Podman.
+ */
+async function servedByPodman(
+  host: Host,
+  docker: string,
+  endpoint: string,
+  reachable: boolean,
+): Promise<"endpoint" | "shim" | undefined> {
+  if (/podman/i.test(endpoint)) return "endpoint"
+  const version = await host.run(docker, ["--version"])
+  if (/podman/i.test(version.stdout)) return "shim"
+  if (!reachable) return undefined
+  const components = await host.run(docker, [
+    "version",
+    "--format",
+    "{{range .Server.Components}}{{.Name}};{{end}}",
+  ])
+  return components.code === 0 && /podman/i.test(components.stdout)
+    ? "endpoint"
+    : undefined
+}
+
+async function inDockerGroup(host: Host): Promise<boolean> {
+  const groups = await host.run("id", ["-nG"])
+  return groups.stdout.split(/\s+/).includes("docker")
+}
+
 type LinuxDockerState =
   | { kind: "ok"; version?: string }
+  | { kind: "not-enabled"; version?: string }
+  | {
+      kind: "podman"
+      /** A Podman endpoint (docker context) or the podman-docker shim. */
+      via: "endpoint" | "shim"
+      /** State of the system dockerd next to it. */
+      dockerd: "missing" | "disabled" | "ready"
+      fedora: boolean
+      inGroup: boolean
+    }
   | { kind: "missing"; fedora: boolean }
   | { kind: "stopped" }
   | { kind: "not-in-group" }
@@ -287,14 +374,44 @@ export async function diagnoseLinuxDocker(
   const docker = await host.which("docker")
   if (!docker) return { kind: "missing", fedora: await isFedora(host) }
   const info = await dockerInfo(host, [])
-  if (info.ok) return { kind: "ok", version: info.version }
+  const endpoint = await dockerEndpoint(host, docker)
+
+  // Podman answers `docker info` just fine, but it is not Docker Engine.
+  const via = await servedByPodman(host, docker, endpoint, info.ok)
+  if (via) {
+    const installed = Boolean(
+      await host.which("dockerd", ["/usr/bin", "/usr/sbin"]),
+    )
+    const enabled = installed ? await dockerdEnabled(host) : "unknown"
+    return {
+      kind: "podman",
+      via,
+      dockerd: !installed
+        ? "missing"
+        : enabled === "disabled"
+          ? "disabled"
+          : "ready",
+      fedora: await isFedora(host),
+      inGroup: await inDockerGroup(host),
+    }
+  }
+
+  if (info.ok) {
+    // Running now (maybe started by hand), but would it come back after a
+    // reboot? Only meaningful for the system dockerd, not rootless or remote.
+    if (
+      (endpoint === "" || SYSTEM_SOCKETS.has(endpoint)) &&
+      (await dockerdEnabled(host)) === "disabled"
+    )
+      return { kind: "not-enabled", version: info.version }
+    return { kind: "ok", version: info.version }
+  }
 
   const active = await host.run("systemctl", ["is-active", "docker"])
   if (active.stdout.trim() !== "active") return { kind: "stopped" }
 
   // Rootful docker: the socket belongs to the docker group.
-  const groups = await host.run("id", ["-nG"])
-  if (!groups.stdout.split(/\s+/).includes("docker")) {
+  if (!(await inDockerGroup(host))) {
     const entry = await host.run("getent", ["group", "docker"])
     const members = entry.stdout.trim().split(":")[3]?.split(",") ?? []
     return members.includes(host.userName)
@@ -302,6 +419,49 @@ export async function diagnoseLinuxDocker(
       : { kind: "not-in-group" }
   }
   return { kind: "not-responding", error: info.error }
+}
+
+/** The status shown when the docker CLI talks to Podman. */
+function podmanStatus(
+  state: Extract<LinuxDockerState, { kind: "podman" }>,
+): Omit<RequirementStatus, "id" | "title"> {
+  // A DOCKER_HOST aimed at Podman never gets here: the app replaces it
+  // (devsy/env.ts withDockerEngine).
+  const lead =
+    state.via === "shim"
+      ? "The docker command is Podman's docker shim (podman-docker), not Docker Engine."
+      : "The docker command talks to Podman (docker context), not Docker Engine."
+  const switchHint =
+    state.via === "shim"
+      ? "Replace podman-docker with the docker CLI so Silicon Harbor uses Docker Engine."
+      : "Run `docker context use default` so Silicon Harbor uses Docker Engine."
+  // Devsy runs `docker`; with the shim that is Podman whatever dockerd does.
+  if (state.via === "shim")
+    return { state: "warn", detail: `${lead} ${switchHint}` }
+  switch (state.dockerd) {
+    case "ready":
+      return { state: "warn", detail: `${lead} ${switchHint}` }
+    case "disabled":
+      return {
+        state: "warn",
+        detail: `${lead} Docker Engine is installed but not enabled. ${switchHint}`,
+        fix: {
+          label: "Enable Docker Engine",
+          needsRelogin: !state.inGroup || undefined,
+        },
+      }
+    case "missing":
+      return state.fedora
+        ? {
+            state: "warn",
+            detail: `${lead} Docker Engine is not installed.`,
+            fix: { label: "Install Docker Engine", needsRelogin: true },
+          }
+        : {
+            state: "warn",
+            detail: `${lead} Install Docker Engine with your distribution's package manager. ${switchHint}`,
+          }
+  }
 }
 
 export const linuxDocker: Requirement = {
@@ -319,6 +479,17 @@ export const linuxDocker: Requirement = {
           version: state.version,
           detail: "Running.",
         }
+      case "not-enabled":
+        return {
+          ...base,
+          state: "warn",
+          version: state.version,
+          detail:
+            "Running, but not enabled in systemd. It will not start again after a reboot.",
+          fix: { label: "Enable" },
+        }
+      case "podman":
+        return { ...base, ...podmanStatus(state) }
       case "missing":
         return state.fedora
           ? {
@@ -370,25 +541,35 @@ export const linuxDocker: Requirement = {
         "Unexpected user name; add yourself to the docker group manually.",
       )
     const state = await diagnoseLinuxDocker(host)
+    const install =
+      state.kind === "missing" ||
+      (state.kind === "podman" &&
+        state.via === "endpoint" &&
+        state.dockerd === "missing")
+    const enable =
+      install ||
+      state.kind === "stopped" ||
+      state.kind === "not-enabled" ||
+      (state.kind === "podman" &&
+        state.via === "endpoint" &&
+        state.dockerd === "disabled")
+    const addToGroup =
+      state.kind === "missing" ||
+      state.kind === "not-in-group" ||
+      state.kind === "stopped" ||
+      (state.kind === "podman" && enable && !state.inGroup)
     // One elevated shell, so the user sees a single password prompt.
     const steps: string[] = []
-    if (state.kind === "missing") {
-      if (!state.fedora)
+    if (install) {
+      if (!("fedora" in state && state.fedora))
         throw new Error("Automatic installation is only available on Fedora.")
       steps.push("dnf install -y moby-engine")
     }
-    if (state.kind === "missing" || state.kind === "stopped")
-      steps.push("systemctl enable --now docker")
-    if (
-      state.kind === "missing" ||
-      state.kind === "not-in-group" ||
-      state.kind === "stopped"
-    ) {
-      steps.push(`usermod -aG docker '${host.userName}'`)
-    }
+    if (enable) steps.push("systemctl enable --now docker")
+    if (addToGroup) steps.push(`usermod -aG docker '${host.userName}'`)
     if (steps.length === 0) return undefined
     ctx.progress(
-      state.kind === "missing"
+      install
         ? "Installing Docker Engine… You may be asked for your password."
         : "Setting up Docker Engine… You may be asked for your password.",
     )
@@ -400,9 +581,6 @@ export const linuxDocker: Requirement = {
           : `Setting up Docker Engine failed: ${(res.stderr || res.stdout).trim().split(/\r?\n/).slice(-1)[0] ?? ""}`,
       )
     }
-    const groups = await host.run("id", ["-nG"])
-    return groups.stdout.split(/\s+/).includes("docker")
-      ? undefined
-      : { needsRelogin: true }
+    return (await inDockerGroup(host)) ? undefined : { needsRelogin: true }
   },
 }

@@ -7,6 +7,8 @@ import {
   buildCliEnv,
   defaultDevsyHome,
   executableSearchPath,
+  SYSTEM_DOCKER_HOST,
+  withDockerEngine,
 } from "../devsy/env"
 import { toWorkspaceId, uniqueWorkspaceId } from "../devsy/ids"
 import { buildDiagnostics, redact } from "../diagnostics"
@@ -49,6 +51,17 @@ describe("buildCliEnv", () => {
       DEVSY_UI: "true",
       DEVSY_HOME: "/home/u/.silicon-harbor",
     })
+  })
+
+  it("tells initializeCommand to use docker, whatever the user set", () => {
+    expect(env.CONTAINER_ENGINE).toBe("docker")
+    const podman = buildCliEnv({
+      hostEnv: { PATH: "/usr/bin", CONTAINER_ENGINE: "podman" },
+      platform: "linux",
+      homeDir: "/home/u",
+      devsyHome: "/home/u/.silicon-harbor",
+    })
+    expect(podman.CONTAINER_ENGINE).toBe("docker")
   })
 
   it("keeps Windows' differently-cased Path", () => {
@@ -104,6 +117,28 @@ describe("buildCliEnv", () => {
     expect(
       defaultDevsyHome("linux", "/home/u", { SH_DEVSY_HOME: "/tmp/sh-1" }),
     ).toBe("/tmp/sh-1")
+  })
+})
+
+describe("withDockerEngine", () => {
+  const podman = "unix:///run/user/1000/podman/podman.sock"
+
+  it("replaces a DOCKER_HOST aimed at Podman on Linux", () => {
+    expect(
+      withDockerEngine(
+        { PATH: "/usr/bin", DOCKER_HOST: podman, DOCKER_CONTEXT: "podman" },
+        "linux",
+      ),
+    ).toEqual({ PATH: "/usr/bin", DOCKER_HOST: SYSTEM_DOCKER_HOST })
+  })
+
+  it("keeps other endpoints and other platforms as they are", () => {
+    const rootless = { DOCKER_HOST: "unix:///run/user/1000/docker.sock" }
+    expect(withDockerEngine(rootless, "linux")).toBe(rootless)
+    const none = { PATH: "/usr/bin" }
+    expect(withDockerEngine(none, "linux")).toBe(none)
+    const mac = { DOCKER_HOST: podman }
+    expect(withDockerEngine(mac, "darwin")).toBe(mac)
   })
 })
 
