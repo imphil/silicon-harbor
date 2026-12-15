@@ -181,17 +181,23 @@ opens the IBM Cloud login in the browser when it has no valid token.
   login. A closed tab comes back the same way, also when the user just runs the pull again.
 - **Too old:** a helper without `check` (before 0.2.0) shows "needs an update" in the pane and an "Update" fix
   under This computer, which installs the pinned release.
-- **When:** checks run with the other credentials, when the pane opens (and the last check is over 10 minutes old)
-  or on "Check again". The login in the browser only ever starts from the user's click.
+- **When:** checks run with the other credentials (at app start, on window focus or when the pane opens, and the
+  last check is over 10 minutes old) or on "Check again". The login in the browser only ever starts from the user's click.
 
 ## How current the states are
 
 | Page          | Checked                                                                                                                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | This computer | At app start, after each fix, on "Check again", when the page opens and the last check is over 10 minutes old, and every hour in the background (keeps the header's Ready / issue status current). |
-| Credentials   | When the pane opens and the last check is over 10 minutes old, on "Check again", after a sign-in or a saved token. The sidecars' states every minute (see Delivery).                               |
+| Credentials   | At app start and when the window gets the focus, when the pane opens — each time only when the last check is over 10 minutes old; on "Check again", after a sign-in or a saved token. The sidecars' states every minute (see Delivery). |
 
 Each entry shows "Checked … ago".
+
+The header shows "Ready" only when both pages are: no issue under This computer and every sign-in OK
+(`src/renderer/src/lib/readiness.ts`). A sign-in that This computer already reports (gh not signed in, the IBM Cloud
+helper missing) counts once. A click leads to This computer when it has an issue, else to Credentials. While a
+sign-in is still checked (the IBM Cloud check answers later) the header shows "Checking…", never "Ready". The
+warning bar on the environments page follows the same rules.
 
 ## Lifecycle hooks: what they can use
 

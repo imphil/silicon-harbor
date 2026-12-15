@@ -10,5 +10,5 @@ export { attempt, notifications } from "./notifications.svelte"
 export const environments = new EnvironmentStore(api)
 export const requirements = new RequirementStore(api)
 export const settings = new SettingsStore(api)
-/** Loaded when Settings › Credentials is first opened (it asks the servers). */
+/** Loaded at app start: the header's Ready status includes the sign-ins. */
 export const credentials = new CredentialStore(api)
