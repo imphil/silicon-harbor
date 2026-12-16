@@ -14,7 +14,8 @@ import WarningAltFilled from "carbon-icons-svelte/lib/WarningAltFilled.svelte"
 import Router, { router } from "svelte-spa-router"
 import AppMark from "./lib/components/AppMark.svelte"
 import Toasts from "./lib/components/Toasts.svelte"
-import { environments, requirements, settings } from "./lib/stores"
+import { health } from "./lib/readiness"
+import { credentials, environments, requirements, settings } from "./lib/stores"
 import EnvironmentDetail from "./pages/EnvironmentDetail.svelte"
 import Environments from "./pages/Environments.svelte"
 import FirstRun from "./pages/FirstRun.svelte"
@@ -32,9 +33,16 @@ $effect(() => {
   void settings.init()
   void environments.init()
   void requirements.init()
+  // The header's Ready status includes the sign-ins (no check opens a browser).
+  void credentials.init()
+  // Back at the app: sign-ins checked over 10 minutes ago are checked again.
+  const onFocus = () => void credentials.init()
+  window.addEventListener("focus", onFocus)
   return () => {
+    window.removeEventListener("focus", onFocus)
     environments.dispose()
     requirements.dispose()
+    credentials.dispose()
   }
 })
 
@@ -43,26 +51,14 @@ const firstRun = $derived(settings.loaded && !settings.value.firstRunDone)
 // svelte-spa-router 5 exposes a rune-based `router` object, not a store.
 const inSettings = $derived(router.location.startsWith("/settings"))
 
-const issueCount = $derived(requirements.issues.length)
-// "unknown" when the check itself failed: never claim "Ready" without a result.
-const health = $derived(
-  requirements.loadError ? "unknown" : issueCount === 0 ? "ready" : "issues",
-)
-const healthLabel = $derived(
-  health === "unknown"
-    ? "Not checked"
-    : health === "ready"
-      ? "Ready"
-      : issueCount === 1
-        ? "1 issue"
-        : `${issueCount} issues`,
-)
-const healthTitle = $derived(
-  health === "unknown"
-    ? "This computer could not be checked. Open Settings for details."
-    : health === "ready"
-      ? "This computer is ready"
-      : `${healthLabel} on this computer. Open Settings to fix.`,
+// This computer and the sign-ins: "Ready" only when both are.
+const status = $derived(
+  health({
+    requirementIssues: requirements.issues.map((r) => r.id),
+    requirementsError: requirements.loadError !== "",
+    credentials: credentials.status,
+    credentialsError: credentials.loadError !== "" && !credentials.status,
+  }),
 )
 </script>
 
@@ -87,19 +83,19 @@ const healthTitle = $derived(
       {#if requirements.loaded}
         <a
           class="sh-health"
-          class:sh-health-issue={health === "issues"}
-          href="#/settings/computer"
-          title={healthTitle}
+          class:sh-health-issue={status.kind === "issues"}
+          href={status.href}
+          title={status.title}
           data-testid="health"
         >
-          {#if health === "ready"}
+          {#if status.kind === "ready"}
             <CheckmarkFilled fill="#42be65" />
-          {:else if health === "unknown"}
+          {:else if status.kind === "unknown"}
             <Help fill="#c6c6c6" />
-          {:else}
+          {:else if status.kind === "issues"}
             <WarningAltFilled fill="#f1c21b" class="sh-warn-icon" />
           {/if}
-          <span>{healthLabel}</span>
+          <span>{status.label}</span>
         </a>
       {/if}
     </HeaderUtilities>
