@@ -87,8 +87,8 @@ This is the one step left at runtime: the CA differs from computer to computer. 
 
 Containers run RHEL 8 or 9. The script adds the certificates in the file (one, or a bundle of
 several) to the system trust store with `update-ca-trust`; nothing in it is specific to Silicon
-Harbor. Red Hat's packages use that store: git, curl, dnf, Python and pip, Node and npm, and every
-OpenJDK (Maven, Gradle).
+Harbor. Red Hat's packages use that store: git, curl, dnf, Python and Red Hat's pip, Node and npm,
+and every OpenJDK (Maven, Gradle).
 
 It needs `sudo` without a password for the container user, or runs as root. Devsy runs every
 lifecycle command as the container user through `su`, so the image needs `util-linux`, which
@@ -96,12 +96,24 @@ lifecycle command as the container user through `su`, so the image needs `util-l
 
 A few tools bring their own certificates instead:
 
-| Tools                                                                   | What to do                                                                    |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| A Node that is not Red Hat's, like the one an IDE server brings along   | `NODE_EXTRA_CA_CERTS` in `containerEnv`, as above                             |
-| Python packages from PyPI that use `certifi`, like `requests` in a venv | `"REQUESTS_CA_BUNDLE": "/etc/pki/tls/certs/ca-bundle.crt"` in `containerEnv`  |
-| A JDK that is not Red Hat's (for example under `/opt`)                  | `keytool -importcert -cacerts` in your hook, once per certificate in the file |
-| conda                                                                   | `conda config --set ssl_verify /etc/pki/tls/certs/ca-bundle.crt` in your hook |
+| Tools                                                                                           | What to do                                                                    |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A Node that is not Red Hat's, like the one an IDE server brings along                           | `NODE_EXTRA_CA_CERTS` in `containerEnv`, as above                             |
+| pip from PyPI (for example upgraded in a venv) and packages that use `certifi`, like `requests` | `REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt`, see below              |
+| A JDK that is not Red Hat's (for example under `/opt`)                                          | `keytool -importcert -cacerts` in your hook, once per certificate in the file |
+| conda                                                                                           | `conda config --set ssl_verify /etc/pki/tls/certs/ca-bundle.crt` in your hook |
+
+`REQUESTS_CA_BUNDLE` points to the system bundle, which `update-ca-trust` keeps current, so it never
+changes. Best set it in the container image, where it applies to every process, whichever pip or
+venv:
+
+```dockerfile
+ENV REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
+```
+
+Otherwise put it in `containerEnv`. Upgrading pip alone does not help: pip uses the system store by
+itself only from version 24.2 on Python 3.10 or newer, and RHEL 9's `python3` is 3.9. `SSL_CERT_FILE`
+does not help either, as `requests` ignores it.
 
 ```{literalinclude} reference/secrets-changed.sh
 :language: bash
