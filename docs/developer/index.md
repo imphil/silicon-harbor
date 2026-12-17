@@ -15,6 +15,8 @@ devsy/fork
 requirements
 credentials
 credential-sidecar-plan
+x11-open-remote-ssh
+container-engine-decision
 ```
 
 ```{toctree}
