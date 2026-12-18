@@ -314,6 +314,21 @@ describe("runInstaller", () => {
     ])
   })
 
+  it("says when another installation is running", async () => {
+    const host = new FakeHost({
+      platform: "win32",
+      elevated: { "msiexec.exe": fail("", 1618) },
+    })
+    await expect(
+      runInstaller({
+        host,
+        asset: { kind: "msi", url, sha256 },
+        file: "C:\\t\\podman.msi",
+        name: "Podman",
+      }),
+    ).rejects.toThrow(/another installation is running/)
+  })
+
   it("explains a cancelled or failed prompt", async () => {
     const cancelled = new FakeHost({
       platform: "darwin",

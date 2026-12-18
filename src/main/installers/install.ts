@@ -30,6 +30,12 @@ function check(result: RunResult, what: string): void {
   if (result.code === 1223 || /canceled by the user/i.test(output)) {
     throw new InstallError(`${what} was cancelled.`)
   }
+  // msiexec: 1618 = another installation is already running.
+  if (result.code === 1618) {
+    throw new InstallError(
+      `${what} has to wait: another installation is running on this computer. Finish or close it, then try again.`,
+    )
+  }
   throw new InstallError(
     `${what} failed${result.code === null ? "" : ` (exit code ${result.code})`}${output ? `: ${output.split("\n").slice(-3).join(" ")}` : ""}`,
   )
