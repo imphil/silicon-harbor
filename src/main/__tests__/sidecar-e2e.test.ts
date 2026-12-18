@@ -245,14 +245,16 @@ describe.skipIf(!enabled)(
           DEVSY_AGENT_URL: agentUrl,
           DEVSY_SECRETS_BACKEND: "file",
           DEVSY_SECRETS_PASSPHRASE: "sidecar-e2e-passphrase",
-          // Podman's storage and settings (runtime), when the run sets them.
+          // Podman's storage, settings and connection (machine), when set.
           ...Object.fromEntries(
-            ["CONTAINERS_STORAGE_CONF", "CONTAINERS_CONF_OVERRIDE"].flatMap(
-              (name) => {
-                const value = process.env[name]
-                return value ? [[name, value]] : []
-              },
-            ),
+            [
+              "CONTAINERS_STORAGE_CONF",
+              "CONTAINERS_CONF_OVERRIDE",
+              "CONTAINER_CONNECTION",
+            ].flatMap((name) => {
+              const value = process.env[name]
+              return value ? [[name, value]] : []
+            }),
           ),
         },
       })

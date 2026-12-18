@@ -11,7 +11,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { cpus, tmpdir, totalmem } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { stripAnsi } from "../../shared/ansi"
@@ -65,6 +65,9 @@ export interface Host {
   homeDir: string
   userName: string
   env: NodeJS.ProcessEnv
+  /** Logical processors and memory, e.g. to size a Podman machine. */
+  cpus: number
+  memoryBytes: number
 
   /** Runs a command; never throws for a non-zero exit. */
   run(cmd: string, args: string[], options?: RunOptions): Promise<RunResult>
@@ -129,6 +132,8 @@ export interface NodeHostOptions {
 export class NodeHost implements Host {
   readonly platform: NodeJS.Platform
   readonly arch: string
+  readonly cpus = cpus().length
+  readonly memoryBytes = totalmem()
   readonly homeDir: string
   readonly userName: string
   readonly env: NodeJS.ProcessEnv

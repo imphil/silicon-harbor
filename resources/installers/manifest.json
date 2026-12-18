@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-18",
   "items": {
     "rancher-desktop": {
       "name": "Rancher Desktop",
@@ -18,11 +18,19 @@
           "url": "https://github.com/rancher-sandbox/rancher-desktop/releases/download/v1.25.0/Rancher.Desktop-1.25.0.x86_64.dmg",
           "sha256": "859c6384ac33e8c1ddc0f37eb8e0ed26cdd977d6ac0a58b9235e7a2a4c33080b",
           "appName": "Rancher Desktop.app"
-        },
+        }
+      }
+    },
+    "podman": {
+      "name": "Podman",
+      "version": "6.2.1",
+      "homepage": "https://podman.io/",
+      "assets": {
         "win32-x64": {
           "kind": "msi",
-          "url": "https://github.com/rancher-sandbox/rancher-desktop/releases/download/v1.25.0/Rancher.Desktop.Setup.1.25.0.msi",
-          "sha256": "8e8a703cafc101495bfc9aecc515a91f9c781e572c39d93698bfa96655ec21f8"
+          "url": "https://github.com/podman-container-tools/podman/releases/download/v6.2.1/podman-installer-windows-amd64.msi",
+          "sha256": "f53a29fccb6ff1ae999c293c20f340bdc13f7dfb1e6359fe7e67e7d2da5fa23c",
+          "msiProperties": ["ALLUSERS=1"]
         }
       }
     },

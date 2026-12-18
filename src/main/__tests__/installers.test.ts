@@ -38,8 +38,11 @@ describe("manifest", () => {
   it("finds a verified asset per platform and arch", () => {
     const mac = findAsset(manifest, "rancher-desktop", "darwin", "arm64")
     expect(mac).toMatchObject({ ok: true, asset: { kind: "dmg" } })
-    const win = findAsset(manifest, "rancher-desktop", "win32", "x64")
-    expect(win).toMatchObject({ ok: true, asset: { kind: "msi" } })
+    const win = findAsset(manifest, "podman", "win32", "x64")
+    expect(win).toMatchObject({
+      ok: true,
+      asset: { kind: "msi", msiProperties: ["ALLUSERS=1"] },
+    })
     expect(findAsset(manifest, "xquartz", "darwin", "x64").ok).toBe(true)
     expect(findAsset(manifest, "git-for-windows", "win32", "x64").ok).toBe(true)
   })
@@ -293,6 +296,19 @@ describe("runInstaller", () => {
     expect(host.elevatedRuns).toEqual([
       "msiexec.exe /i C:\\t\\rd.msi /qn /norestart",
       "C:\\t\\Git.exe /VERYSILENT /NORESTART /NOCANCEL /SP- /SUPPRESSMSGBOXES",
+    ])
+  })
+
+  it("passes the manifest's MSI properties", async () => {
+    const host = new FakeHost({ platform: "win32" })
+    await runInstaller({
+      host,
+      asset: { kind: "msi", url, sha256, msiProperties: ["ALLUSERS=1"] },
+      file: "C:\\t\\podman.msi",
+      name: "Podman",
+    })
+    expect(host.elevatedRuns).toEqual([
+      "msiexec.exe /i C:\\t\\podman.msi /qn /norestart ALLUSERS=1",
     ])
   })
 

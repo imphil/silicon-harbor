@@ -9,6 +9,7 @@ import manifestJson from "../../../resources/installers/manifest.json"
 
 export const InstallerIdSchema = z.enum([
   "rancher-desktop",
+  "podman",
   "xquartz",
   "gh",
   "git-for-windows",
@@ -38,6 +39,10 @@ export const AssetSchema = z
     sha256: Sha256Schema.nullable(),
     /** dmg only: the .app inside the image. */
     appName: z.string().optional(),
+    /** msi only: properties for msiexec, e.g. ALLUSERS=1. */
+    msiProperties: z
+      .array(z.string().regex(/^[A-Z_]+=[A-Za-z0-9_.-]*$/))
+      .optional(),
     /** binary only: the download is an archive containing the binary. */
     archive: z.enum(["tar.gz", "zip"]).optional(),
     /** binary in an archive: file name of the binary inside it (no paths). */

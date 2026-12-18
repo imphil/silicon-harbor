@@ -135,27 +135,20 @@ function requirementsFor(
 
   if (platform === "win") {
     return [
-      {
-        id: "wsl",
-        title: "WSL 2",
-        state: "ok",
-        version: "2.6.1",
-        detail: "WSLg shows graphical tools from your environments.",
-      },
       firstRun
         ? {
             id: "container-engine",
-            title: "Rancher Desktop",
+            title: "Container engine",
             state: "missing",
-            detail: "Not installed. Runs your environments.",
+            detail: "Podman is not installed. It runs your environments.",
             fix: { label: "Install" },
           }
         : {
             id: "container-engine",
-            title: "Rancher Desktop",
+            title: "Container engine",
             state: "ok",
-            version: "1.20.0",
-            detail: "Running with dockerd (moby).",
+            version: "6.2.1",
+            detail: "Podman is ready.",
           },
       icr,
       {
@@ -360,7 +353,7 @@ function afterFix(
   platform: MockPlatform,
   req: RequirementStatus,
 ): Pick<RequirementStatus, "state" | "detail"> {
-  if (platform === "linux" && req.id === "container-engine") {
+  if (platform !== "mac" && req.id === "container-engine") {
     return { state: "ok", detail: "Podman is ready." }
   }
   return {

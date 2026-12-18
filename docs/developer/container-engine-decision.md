@@ -482,7 +482,7 @@ and a Box64 variant.
 
 ## Implementation
 
-- **Devsy fork, phase 1** (branch `podman`, local, December 2026):
+- **Devsy fork, phase 1** (`main-fork`, released in `v1.27.1-phw.15`, December 2026):
   - the credential sidecar for every local provider with the docker driver, `podman` included,
     with the provider's engine settings;
   - the engine query, the proxy's tmpfs and the mount lookup in forms Docker and Podman both
@@ -493,12 +493,42 @@ and a Box64 variant.
   - the linger warning only on Linux hosts;
   - an unreachable Podman gets the `docker_daemon_unreachable` code.
 
-  The sidecar e2e test passes against rootless Podman (`podman` provider, crun) and Docker. Still
-  open: clone-into-volume with Podman (the bootstrap container), needed on Windows and macOS only.
+  The sidecar e2e test passes against rootless Podman (`podman` provider, crun) and Docker.
+- **Devsy fork, Windows and macOS** (`main-fork`, pre-release `v1.27.1-phw.16-rc1`):
+  - keep-id is decided by whether the engine is rootless (`info {{.Host.Security.Rootless}}`),
+    not by Devsy's own user: inside the volume-clone container Devsy runs as root while the
+    engine is rootless;
+  - clone-into-volume with the `podman` provider: the bootstrap container gets the engine's API
+    socket (its path as the engine reports it, so inside a machine the machine's) with SELinux
+    labels disabled, and the nested agent uses `podman-remote` (now in the bootstrap image).
+
+  Tested through a rootless Podman machine on Linux (QEMU, no shared host folders, reached with
+  `CONTAINER_CONNECTION`), as a stand-in for Windows and macOS: clone into a volume, the dev
+  container with keep-id and only named volumes, the files owned by the container user, delete
+  releasing the volume.
 - **Silicon Harbor, Linux:** the container engine requirement checks and sets up rootless Podman
   (packages, version, crun, subordinate IDs, linger); Devsy uses the `podman` provider with
   Silicon Harbor's own Podman settings; the `.rpm` depends on podman, crun and fuse-overlayfs. With Devsy `v1.27.1-phw.15-rc2`, the integration test creates, stops, restarts and deletes
   an environment through rootless Podman this way.
+- **Silicon Harbor, Windows:** one container engine requirement replaces WSL 2 and Rancher
+  Desktop: Podman (pinned MSI, per machine), Hyper-V turned on, the user in Hyper-V
+  Administrators (`podman system hyperv-prep`), the machine `silicon-harbor` created with half the
+  computer's processors and memory and the host's CA certificates, started automatically. Devsy
+  uses the `podman` provider with `CONTAINER_CONNECTION=silicon-harbor` and
+  `CONTAINERS_CONF_OVERRIDE` (`provider = "hyperv"`). Not yet tried on a Windows computer.
+- **Found with the test machine, still open:**
+  - Builds through a machine ask every credential helper in the Docker config for credentials. One
+    helper that fails (a missing `docker-credential-gcloud`, a keyring that can't be reached)
+    fails every build, also for images from other registries. Silicon Harbor's `icr.io` entry
+    has to work on Windows for that reason.
+  - Inside the machine, Podman uses the kernel overlay, not fuse-overlayfs, so the keep-id copy
+    per container image applies there. Configuring the machine's storage (for example with
+    `podman machine init --playbook`) is still to do.
+  - The sidecar e2e test can't run through a machine: its fake servers bind-mount files from the
+    host. The credential sidecar through a machine is first tried on Windows.
+  - Graphical tools on Windows: Devsy's WSLg support works only with Docker in WSL. With a
+    Hyper-V machine, graphical tools from environments need another way to reach the Windows
+    desktop (see [x11-open-remote-ssh.md](x11-open-remote-ssh.md)).
 
 ## Sources
 

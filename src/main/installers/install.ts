@@ -103,6 +103,7 @@ export async function runInstaller(input: InstallInput): Promise<void> {
           file,
           "/qn",
           "/norestart",
+          ...(asset.msiProperties ?? []),
         ]),
         `Installing ${name}`,
       )

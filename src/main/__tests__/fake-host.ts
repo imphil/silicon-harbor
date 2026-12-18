@@ -61,6 +61,8 @@ export class FakeHost implements Host {
   homeDir: string
   userName: string
   env: NodeJS.ProcessEnv
+  cpus = 8
+  memoryBytes = 16 * 1024 ** 3
   commands: Record<string, Responder>
   elevatedResponses: Record<string, Responder>
   path: Record<string, string>

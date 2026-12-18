@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest"
 import { ICR_MIN_VERSION } from "../credentials/ibmcloud"
+import { machineResources, machineSettings } from "../engine/machine"
 import { linuxPodmanSettings } from "../engine/podman"
 import { loadManifest, ManifestSchema } from "../installers/manifest"
 import {
@@ -18,6 +19,7 @@ import {
 } from "../requirements/docker-config"
 import { gitCredentials } from "../requirements/git-credentials"
 import { BOB_DOWNLOAD_URL, ide } from "../requirements/ide"
+import { windowsPodman } from "../requirements/podman-machine"
 import { requirementsFor } from "../requirements/registry"
 import { versionAtLeast } from "../requirements/types"
 import { userBinDir } from "../requirements/user-bin"
@@ -42,7 +44,6 @@ describe("registry", () => {
       "ide",
     ])
     expect(ids("win32")).toEqual([
-      "wsl",
       "container-engine",
       "credential-helper",
       "git-credentials",
@@ -387,6 +388,202 @@ describe("Podman settings (Linux)", () => {
     expect(settings.files[0]?.content).toContain(
       'runroot = "/tmp/silicon-harbor-containers-dev"',
     )
+  })
+})
+
+describe("container engine: Podman machine (Windows)", () => {
+  const PODMAN = "C:\\Program Files\\Podman\\podman.exe"
+  const CIM =
+    "powershell.exe -NoProfile -NonInteractive -Command (Get-CimInstance -ClassName Win32_OptionalFeature -Filter \"Name='Microsoft-Hyper-V-All'\").InstallState"
+  const GROUPS = "whoami.exe /groups /fo csv /nh"
+  const LIST = `${PODMAN} machine list --format json`
+  const INFO = `${PODMAN} info --format {{.Host.Security.Rootless}}`
+  const machine = (running: boolean) =>
+    ok(JSON.stringify([{ Name: "silicon-harbor", Running: running }]))
+  const winHost = (
+    commands: Record<string, ReturnType<typeof ok>> = {},
+    installed = true,
+  ) =>
+    new FakeHost({
+      platform: "win32",
+      env: {
+        ProgramFiles: "C:\\Program Files",
+        LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local",
+      },
+      files: installed ? { [PODMAN]: "" } : {},
+      commands: {
+        [`${PODMAN} --version`]: ok("podman version 6.2.1\n"),
+        [CIM]: ok("1\r\n"),
+        [GROUPS]: ok(
+          '"BUILTIN\\Hyper-V Administrators","Alias","S-1-5-32-578"\r\n',
+        ),
+        [LIST]: machine(true),
+        [INFO]: ok("true\n"),
+        ...commands,
+      },
+    })
+
+  it("is ok when the machine runs and answers", async () => {
+    expect(await windowsPodman.check(fakeContext(winHost()))).toEqual({
+      id: "container-engine",
+      title: "Container engine",
+      state: "ok",
+      version: "6.2.1",
+      detail: "Podman is ready.",
+    })
+  })
+
+  it("installs Podman when missing", async () => {
+    const host = winHost({}, false)
+    const ctx = fakeContext(host, {
+      onInstall: () => {
+        host.files[PODMAN] = ""
+      },
+    })
+    expect(await windowsPodman.check(ctx)).toMatchObject({
+      state: "missing",
+      fix: { label: "Install" },
+    })
+    await windowsPodman.fix?.(ctx)
+    expect(ctx.installs.map((i) => i.id)).toEqual(["podman"])
+  })
+
+  it("offers an update for an old Podman", async () => {
+    const host = winHost({
+      [`${PODMAN} --version`]: ok("podman version 5.8.0"),
+    })
+    expect(await windowsPodman.check(fakeContext(host))).toMatchObject({
+      state: "warn",
+      fix: { label: "Update" },
+    })
+  })
+
+  it("turns on Hyper-V and prepares Podman for it, then asks for a restart", async () => {
+    const host = winHost({ [CIM]: ok("2\r\n") })
+    const ctx = fakeContext(host)
+    expect(await windowsPodman.check(ctx)).toMatchObject({
+      state: "warn",
+      fix: { label: "Turn on", needsReboot: true },
+    })
+    expect(await windowsPodman.fix?.(ctx)).toEqual({ needsReboot: true })
+    expect(host.elevatedRuns).toHaveLength(1)
+    expect(host.elevatedRuns[0]).toContain(
+      "Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All",
+    )
+    expect(host.elevatedRuns[0]).toContain(
+      "& 'C:\\Program Files\\Podman\\podman.exe' system hyperv-prep",
+    )
+    expect(
+      await windowsPodman.check(fakeContext(host, { pending: "reboot" })),
+    ).toMatchObject({
+      detail: "Hyper-V is turned on. Restart the computer once to finish.",
+    })
+  })
+
+  it("says when Windows has no Hyper-V", async () => {
+    const status = await windowsPodman.check(
+      fakeContext(winHost({ [CIM]: ok("") })),
+    )
+    expect(status).toMatchObject({ state: "missing" })
+    expect(status.fix).toBeUndefined()
+  })
+
+  it("adds the user to the Hyper-V administrators", async () => {
+    const host = winHost({
+      [GROUPS]: ok('"BUILTIN\\Users","Alias","S-1-5-32-545"'),
+    })
+    const ctx = fakeContext(host)
+    expect(await windowsPodman.check(ctx)).toMatchObject({
+      fix: { label: "Set up", needsRelogin: true },
+    })
+    expect(await windowsPodman.fix?.(ctx)).toEqual({ needsRelogin: true })
+    expect(host.elevatedRuns[0]).toContain("system hyperv-prep")
+  })
+
+  it("creates the machine with the computer's size and its CA certificates", async () => {
+    const host = winHost({ [LIST]: ok("[]") })
+    host.cpus = 12
+    host.memoryBytes = 32 * 1024 ** 3
+    host.commands[PODMAN] = ok()
+    const ctx = fakeContext(host)
+    expect(await windowsPodman.check(ctx)).toMatchObject({
+      fix: { label: "Create" },
+    })
+    await windowsPodman.fix?.(ctx)
+    expect(host.runs).toContain(
+      `${PODMAN} machine init silicon-harbor --cpus 6 --memory 16384 --disk-size 200 --import-native-ca --now`,
+    )
+  })
+
+  it("starts a stopped machine by itself", async () => {
+    const host = winHost({ [LIST]: machine(false) })
+    host.commands[PODMAN] = ok()
+    const ctx = fakeContext(host)
+    expect(await windowsPodman.check(ctx)).toMatchObject({
+      fix: { label: "Start", automatic: true },
+    })
+    await windowsPodman.fix?.(ctx)
+    expect(host.runs).toContain(`${PODMAN} machine start silicon-harbor`)
+  })
+
+  it("restarts a machine that does not answer", async () => {
+    const host = winHost({ [INFO]: fail("Cannot connect to Podman") })
+    host.commands[PODMAN] = ok()
+    const ctx = fakeContext(host)
+    expect(await windowsPodman.check(ctx)).toMatchObject({
+      detail:
+        "The virtual machine is running, but it does not respond: Cannot connect to Podman",
+      fix: { label: "Restart" },
+    })
+    host.runs = []
+    await windowsPodman.fix?.(ctx)
+    expect(host.runs.filter((r) => r.includes(" machine "))).toEqual([
+      `${PODMAN} machine list --format json`,
+      `${PODMAN} machine stop silicon-harbor`,
+      `${PODMAN} machine start silicon-harbor`,
+    ])
+  })
+})
+
+describe("Podman machine settings", () => {
+  it("connects every podman call to the machine, with Hyper-V on Windows", () => {
+    const settings = machineSettings({
+      platform: "win32",
+      arch: "x64",
+      homeDir: "C:\\Users\\dev",
+      env: {},
+    })
+    expect(settings.env).toEqual({
+      CONTAINERS_CONF_OVERRIDE:
+        "C:\\Users\\dev\\.silicon-harbor\\podman\\containers.conf",
+      CONTAINER_CONNECTION: "silicon-harbor",
+    })
+    expect(settings.files[0]?.content).toContain('provider = "hyperv"')
+  })
+
+  it("uses applehv with Rosetta on Apple Silicon", () => {
+    const content = machineSettings({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/dev",
+      env: {},
+    }).files[0]?.content
+    expect(content).toContain('provider = "applehv"')
+    expect(content).toContain("rosetta = true")
+  })
+
+  it("sizes the machine from the computer", () => {
+    expect(machineResources(4, 8 * 1024 ** 3)).toEqual({
+      cpus: 2,
+      memoryMiB: 4096,
+      diskGiB: 200,
+    })
+    expect(machineResources(16, 24 * 1024 ** 3)).toEqual({
+      cpus: 8,
+      memoryMiB: 12288,
+      diskGiB: 200,
+    })
+    expect(machineResources(32, 128 * 1024 ** 3).memoryMiB).toBe(16384)
   })
 })
 

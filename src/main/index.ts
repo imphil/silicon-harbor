@@ -35,6 +35,7 @@ import {
 } from "./devsy/env.js"
 import { CliRunner } from "./devsy/runner.js"
 import { devsyBinaryPath } from "./devsy-path.js"
+import { writeMachineSettings } from "./engine/machine.js"
 import { writeLinuxPodmanSettings } from "./engine/podman.js"
 import { type EngineProvider, EnvironmentService } from "./environments.js"
 import { loadManifest } from "./installers/manifest.js"
@@ -42,6 +43,7 @@ import { registerIpc } from "./ipc.js"
 import { LogStore } from "./log-store.js"
 import { applicationMenu } from "./menu.js"
 import { NodeHost } from "./requirements/host.js"
+import { podmanDirs } from "./requirements/podman-machine.js"
 import { RequirementService } from "./requirements/service.js"
 import { userBinDir } from "./requirements/user-bin.js"
 import { SettingsStore } from "./settings-store.js"
@@ -67,7 +69,8 @@ function broadcast(channel: string, payload: unknown): void {
 function startBackend(): void {
   const devsyHome = defaultDevsyHome(process.platform, homedir(), process.env)
   mkdirSync(devsyHome, { recursive: true })
-  // Linux: Silicon Harbor's own Podman store and settings (engine/podman.ts).
+  // Silicon Harbor's own Podman settings: on Linux its store
+  // (engine/podman.ts), on Windows its machine (engine/machine.ts).
   const engineEnv =
     process.platform === "linux"
       ? writeLinuxPodmanSettings({
@@ -75,7 +78,14 @@ function startBackend(): void {
           env: process.env,
           userName: currentUserName(),
         })
-      : {}
+      : process.platform === "win32"
+        ? writeMachineSettings({
+            platform: process.platform,
+            arch: process.arch,
+            homeDir: homedir(),
+            env: process.env,
+          })
+        : {}
   // Our own tools (docker-credential-icr). On the user's PATH (their own
   // `docker pull icr.io/…` needs the helper too) and, because GUI apps and
   // a PATH changed at runtime don't see it, explicitly on the Devsy CLI's.
@@ -89,7 +99,9 @@ function startBackend(): void {
       platform: process.platform,
       homeDir: homedir(),
       devsyHome,
-      extraPathDirs: [binDir],
+      // Podman's install folders: the PATH Windows gives a running app does
+      // not have them after Podman was installed.
+      extraPathDirs: [binDir, ...podmanDirs(process.platform, process.env)],
       extra: engineEnv,
     }),
   })
@@ -247,9 +259,9 @@ function cloneIntoVolumeFor(platform: NodeJS.Platform): boolean {
   return platform === "darwin" || platform === "win32"
 }
 
-/** Devsy's provider: rootless Podman on Linux, Rancher Desktop's Docker elsewhere. */
+/** Devsy's provider: Podman on Linux and Windows, Rancher Desktop's Docker on macOS (for now). */
 function providerFor(platform: NodeJS.Platform): EngineProvider {
-  return platform === "linux" ? "podman" : "docker"
+  return platform === "darwin" ? "docker" : "podman"
 }
 
 function currentUserName(): string {
