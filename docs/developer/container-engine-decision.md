@@ -76,7 +76,7 @@ their own.
 - **Windows:**
   - Silicon Harbor turns on Hyper-V once (elevated, then a reboot) and runs `podman system hyperv-prep`.
   - It installs a pinned Podman (MSI) and creates its own machine `silicon-harbor` with the Hyper-V
-    provider, rootless, with the host's CA certificates imported (`--import-native-ca`), and CPU,
+    provider, rootless, and CPU,
     memory and disk derived from the computer.
 - **macOS:**
   - Silicon Harbor installs a pinned Podman (pkg): 6.x on Apple Silicon, 5.8 on Intel Macs.
@@ -513,15 +513,13 @@ and a Box64 variant.
 - **Silicon Harbor, Windows:** one container engine requirement replaces WSL 2 and Rancher
   Desktop: Podman (pinned MSI, per machine), Hyper-V turned on, the user in Hyper-V
   Administrators (`podman system hyperv-prep`), the machine `silicon-harbor` created with half the
-  computer's processors and memory and the host's CA certificates, started automatically. Devsy
+  computer's processors and memory, started automatically. Devsy
   uses the `podman` provider with `CONTAINER_CONNECTION=silicon-harbor` and
   `CONTAINERS_CONF_OVERRIDE` (`provider = "hyperv"`). Not yet tried on a Windows computer.
 - **Silicon Harbor, macOS:** the same machine requirement: Podman (pinned pkg; 6.2.1 on Apple
   Silicon, 5.8.11 on Intel Macs), on Apple Silicon Rosetta (`softwareupdate --install-rosetta`),
   the machine `silicon-harbor` with the `applehv` provider and, on Apple Silicon, `rosetta = true`.
-  Rancher Desktop and WSL 2 are gone from Silicon Harbor. Not yet tried on a Mac. Open: Podman
-  5.8 has no `--import-native-ca`, so on Intel Macs the company CA certificates don't reach the
-  machine yet.
+  Rancher Desktop and WSL 2 are gone from Silicon Harbor. Not yet tried on a Mac.
 - **Found with the test machine, still open:**
   - Builds through a machine ask every credential helper in the Docker config for credentials. One
     helper that fails (a missing `docker-credential-gcloud`, a keyring that can't be reached)

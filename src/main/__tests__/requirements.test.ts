@@ -376,7 +376,7 @@ describe("container engine: Podman machine (Windows)", () => {
     expect(host.elevatedRuns[0]).toContain("system hyperv-prep")
   })
 
-  it("creates the machine with the computer's size and its CA certificates", async () => {
+  it("creates the machine with the computer's size", async () => {
     const host = winHost({ [LIST]: ok("[]") })
     host.cpus = 12
     host.memoryBytes = 32 * 1024 ** 3
@@ -387,7 +387,7 @@ describe("container engine: Podman machine (Windows)", () => {
     })
     await podmanMachine.fix?.(ctx)
     expect(host.runs).toContain(
-      `${PODMAN} machine init silicon-harbor --cpus 6 --memory 16384 --disk-size 200 --import-native-ca --now`,
+      `${PODMAN} machine init silicon-harbor --cpus 6 --memory 16384 --disk-size 200 --now`,
     )
   })
 
@@ -475,7 +475,7 @@ describe("container engine: Podman machine (macOS)", () => {
     )
   })
 
-  it("accepts Podman 5.8 on Intel Macs, without the CA option it lacks", async () => {
+  it("accepts Podman 5.8 on Intel Macs", async () => {
     const host = macHost("x64", {
       [`${PODMAN} --version`]: ok("podman version 5.8.11\n"),
       [LIST]: ok("[]"),
@@ -488,7 +488,6 @@ describe("container engine: Podman machine (macOS)", () => {
     await podmanMachine.fix?.(ctx)
     const init = host.runs.find((r) => r.startsWith(`${PODMAN} machine init`))
     expect(init).toContain("--now")
-    expect(init).not.toContain("--import-native-ca")
     expect(host.runs).not.toContain(ROSETTA)
 
     const arm = macHost("arm64", {

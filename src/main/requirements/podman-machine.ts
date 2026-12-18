@@ -318,7 +318,7 @@ export const podmanMachine: Requirement = {
         )
         return { needsRelogin: true }
       case "no-machine":
-        await createMachine(ctx, state.podman, state.version)
+        await createMachine(ctx, state.podman)
         return undefined
       case "not-responding":
         ctx.progress("Restarting the virtual machine…")
@@ -339,11 +339,7 @@ export const podmanMachine: Requirement = {
   },
 }
 
-async function createMachine(
-  ctx: RequirementContext,
-  podman: string,
-  version: string,
-) {
+async function createMachine(ctx: RequirementContext, podman: string) {
   const { cpus, memoryMiB, diskGiB } = machineResources(
     ctx.host.cpus,
     ctx.host.memoryBytes,
@@ -363,9 +359,9 @@ async function createMachine(
       String(memoryMiB),
       "--disk-size",
       String(diskGiB),
-      // The company's CA certificates, e.g. for a TLS-inspecting proxy
-      // (Podman 6; Podman 5.8 on Intel Macs has no such option).
-      ...(versionAtLeast(version, "6.0") ? ["--import-native-ca"] : []),
+      // No --import-native-ca: every registry has a publicly signed
+      // certificate and the network doesn't inspect TLS, so the machine's
+      // own trust store is enough.
       "--now",
     ],
     MACHINE_INIT_MS,
