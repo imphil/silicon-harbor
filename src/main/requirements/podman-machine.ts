@@ -359,6 +359,12 @@ async function createMachine(ctx: RequirementContext, podman: string) {
       String(memoryMiB),
       "--disk-size",
       String(diskGiB),
+      // No folders of the computer in the machine: environments live in
+      // volumes. On Windows every shared folder also needs a Hyper-V socket
+      // entry in the registry; with the default folders (home and C:\)
+      // Podman 6.2 still asks for admin rights after hyperv-prep and then
+      // runs itself elevated without our environment, which fails.
+      "--volume=",
       // No --import-native-ca: every registry has a publicly signed
       // certificate and the network doesn't inspect TLS, so the machine's
       // own trust store is enough.

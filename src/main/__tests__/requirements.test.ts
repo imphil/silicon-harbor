@@ -387,7 +387,7 @@ describe("container engine: Podman machine (Windows)", () => {
     })
     await podmanMachine.fix?.(ctx)
     expect(host.runs).toContain(
-      `${PODMAN} machine init silicon-harbor --cpus 6 --memory 16384 --disk-size 200 --now`,
+      `${PODMAN} machine init silicon-harbor --cpus 6 --memory 16384 --disk-size 200 --volume= --now`,
     )
   })
 
@@ -539,6 +539,9 @@ describe("Podman machine settings", () => {
       diskGiB: 200,
     })
     expect(machineResources(32, 128 * 1024 ** 3).memoryMiB).toBe(16384)
+    // Podman refuses more processors than the computer has.
+    expect(machineResources(2, 8 * 1024 ** 3).cpus).toBe(2)
+    expect(machineResources(1, 8 * 1024 ** 3).cpus).toBe(1)
   })
 })
 

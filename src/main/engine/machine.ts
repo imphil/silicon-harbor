@@ -90,7 +90,8 @@ export interface MachineResources {
 }
 
 /**
- * The machine's size, from the computer's: half the processors and half the
+ * The machine's size, from the computer's: half the processors (at least 2,
+ * but never more than the computer has; Podman refuses that) and half the
  * memory (4–16 GiB), and a disk that only takes the space it uses.
  */
 export function machineResources(
@@ -99,7 +100,7 @@ export function machineResources(
 ): MachineResources {
   const halfMiB = Math.floor(memoryBytes / 2 / 1024 / 1024 / 512) * 512
   return {
-    cpus: Math.max(2, Math.floor(cpus / 2)),
+    cpus: Math.min(Math.max(1, cpus), Math.max(2, Math.floor(cpus / 2))),
     memoryMiB: Math.min(16384, Math.max(4096, halfMiB)),
     diskGiB: 200,
   }
