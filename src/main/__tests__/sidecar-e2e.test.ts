@@ -70,7 +70,7 @@ const HOOK = resolve(
 )
 const MINUTE = 60
 
-/** SH_E2E_ENGINE=podman: rootless Podman through the docker provider (DOCKER_PATH). */
+/** SH_E2E_ENGINE=podman: rootless Podman with Devsy's podman provider. */
 const ENGINE = process.env.SH_E2E_ENGINE ?? "docker"
 
 function docker(...args: string[]): string {
@@ -313,15 +313,10 @@ describe.skipIf(!enabled)(
       await tokens.setup(art.identity, "dev@ibm.com")
 
       // Create it the way `create` does, from a local folder (create takes Git URLs).
-      await client.addProvider("docker").catch(() => {})
-      if (ENGINE !== "docker")
-        execFileSync(
-          process.env.SH_DEVSY_BIN as string,
-          ["provider", "set", "docker", "-o", `DOCKER_PATH=${ENGINE}`],
-          { env: cliEnv },
-        )
-      await client.initProvider("docker")
-      await client.useProvider("docker")
+      // Devsy's provider of the same name: docker, or podman (rootless).
+      await client.addProvider(ENGINE).catch(() => {})
+      await client.initProvider(ENGINE)
+      await client.useProvider(ENGINE)
       await client.setContextOptions({
         SSH_INJECT_GIT_CREDENTIALS: "false",
         SSH_INJECT_GITHUB_CREDENTIALS: "false",
