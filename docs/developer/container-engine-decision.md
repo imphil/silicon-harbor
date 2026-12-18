@@ -1,45 +1,98 @@
-# Container engine: Podman instead of Rancher Desktop (open decision)
+# Container engine: rootless Podman everywhere
 
-Status, December 2026: options collected, not decided. The recommended option needs a spike first
-(see the end of this page).
+Status, December 2026: direction decided, implementation not started. A spike (see the end of this
+page) has to confirm the open technical points first.
 
 Today Silicon Harbor runs dev containers on Docker CE (Linux) and on Rancher Desktop with dockerd
-(Windows: WSL2; macOS: Lima with VZ and Rosetta). We want to move to Podman. This page collects the
-constraints, what we found out, and the options.
+(Windows: WSL2; macOS: Lima with VZ and Rosetta). We move to **rootless Podman on every platform**:
+on Linux directly on the host, on Windows and macOS in a Podman machine (a Linux VM) that Silicon
+Harbor sets up itself. This page records the decisions, the reasons and what we found out.
 
-## Why change
+## Decisions
 
-- **Checkpointing.** Podman checkpoints and restores containers with CRIU. That needs rootful
-  Podman and a kernel with checkpoint/restore support.
-- **One setup on every platform.** Corner cases such as UID/GID mapping, rootless versus rootful,
-  and file ownership are hard enough once. Different engines per platform multiply them.
+| Topic                            | Decision                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engine                           | Podman on all platforms                                                                                                                                       |
+| Windows and macOS                | `podman machine`, created and checked by Silicon Harbor (option C below); Podman Desktop optional                                                             |
+| Linux                            | Podman directly on the host, no VM (option E not taken for now)                                                                                               |
+| Rootless or rootful              | Rootless everywhere: laptops, machines and the compute grid use the same UID model                                                                            |
+| Checkpoints                      | Filesystem snapshots, no process checkpoints (CRIU). See [Snapshots](#snapshots-instead-of-process-checkpoints)                                               |
+| Source tree on Linux             | Stays a bind mount, so it can be used from the host. Volumes only on Windows and macOS, against slow file sharing. Revisit if bind mounts cause too much trouble |
+| Podman machine on quit           | Keeps running when Silicon Harbor quits (a tray icon may come later)                                                                                          |
+| Older Silicon Harbor versions    | No backwards compatibility, no migration of existing environments                                                                                             |
+| Compute grid                     | Remote environments on the grid run on its rootless Podman. A custom provider starts them over SSH until a management API exists                            |
+
+## Why
+
+- **One setup on every platform.** Corner cases such as UID/GID mapping and file ownership are hard
+  enough once. With rootless Podman on laptops, in the machines and on the grid, an environment
+  behaves the same wherever it runs.
 - **A kernel we choose.** Sandboxing tools inside containers (for example nono with recent Landlock
-  versions) needs new kernels. On Windows, WSL2 runs Microsoft's kernel, on Microsoft's schedule:
-  WSL stayed on 6.6 until 2.7.5 moved to 6.18 in mid-2026.
+  versions) needs new kernels. On Windows, WSL2 runs Microsoft's kernel on Microsoft's schedule: WSL
+  stayed on 6.6 until 2.7.5 moved to 6.18 in mid-2026. A Podman machine on Hyper-V boots Fedora
+  CoreOS with a current Fedora kernel.
 - **Nobody misconfigures it.** Rancher Desktop has many user-visible settings (engine, VM type,
-  Rosetta, …). Silicon Harbor would have to detect and repair every one that matters.
+  Rosetta, …) that Silicon Harbor has to detect and repair. A Podman machine of our own, created
+  with fixed options and checked on every start, has none.
+- **The grid runs rootless Podman.** Environments can move between laptops and the grid without a
+  change of engine or UID model.
+- **No Rancher Desktop to rebuild.** Podman's machine handling is a handful of commands, comparable
+  to today's `rdctl` calls.
+
+Process checkpointing was the original reason for Podman. It is no longer needed (see
+[Snapshots](#snapshots-instead-of-process-checkpoints)), and the reasons above carry the decision on
+their own.
 
 ## Constraints
 
-- **Windows 11:** Windows 10 is no longer in the fleet. Everyone has admin rights, so turning on
-  Windows features once is fine.
+- **Windows 11:**
+  - Windows 10 is no longer in the fleet.
+  - Everyone has admin rights, so turning on Windows features once is fine.
 - **macOS:**
-  - Tahoe (26) and later. Sequoia does not need to be supported.
+  - Tahoe (26) and later; Sequoia does not need to be supported.
   - Intel Macs are still in the fleet. Tahoe is their last macOS, with security updates until about
     fall 2028 (not confirmed by Apple).
 - **Linux:** mostly Fedora, some Ubuntu and openSUSE.
-- **x86 on Apple Silicon:** today's dev containers are x86 AlmaLinux 8 and must keep working. Later
-  we move gradually to arm AlmaLinux containers that still contain some x86 binaries, so the VM
-  needs per-binary x86 translation.
+- **Compute grid:** rootless Podman only. The nodes have local disk, subuid ranges and access to the
+  container registry.
+- **x86 on Apple Silicon:**
+  - Today's dev containers are x86 AlmaLinux 8 and must keep working.
+  - Later we move gradually to arm AlmaLinux containers that still contain some x86 binaries, so
+    the VM needs per-binary x86 translation.
 - **Effort:** use existing tools. Calling a few commands is fine; building our own Rancher Desktop
   is not.
-- **Gradual move from Dev Containers:** many users run VS Code Dev Containers on Rancher Desktop
-  today and move to Silicon Harbor gradually. Both must work side by side on one computer for a
-  while. No backwards compatibility with older Silicon Harbor versions is needed.
-- **No WSL interop needed:** calling Windows binaries from Linux doesn't matter.
-  - Image pulls run the client (`docker.exe` or `podman.exe`) on the host, which calls the
-    credential helpers there.
-  - Dev containers get their credentials from Devsy and the credential sidecar.
+- **Gradual move from Dev Containers:** many users run VS Code Dev Containers on Rancher Desktop or
+  Docker today and move to Silicon Harbor gradually. Both must work side by side on one computer for
+  a while.
+- **No WSL interop needed:**
+  - Image pulls run the client (`podman` on the host), which calls the credential helpers there.
+  - Dev containers get their credentials from Devsy and the credential sidecar; they are
+    credential-free themselves.
+
+## Target setup
+
+- **Windows:**
+  - Silicon Harbor turns on Hyper-V once (elevated, then a reboot) and runs `podman system hyperv-prep`.
+  - It installs a pinned Podman (MSI) and creates its own machine `silicon-harbor` with the Hyper-V
+    provider, rootless, with the host's CA certificates imported (`--import-native-ca`), and CPU,
+    memory and disk derived from the computer.
+- **macOS:**
+  - Silicon Harbor installs a pinned Podman (pkg): 6.x on Apple Silicon, 5.8 on Intel Macs.
+  - It creates the machine with the `applehv` provider and, on Apple Silicon, Rosetta switched on.
+- **Settings:** Silicon Harbor's machine settings live in a config file of ours, passed with
+  `CONTAINERS_CONF_OVERRIDE`, so the user's own `containers.conf` stays untouched.
+- **Checks:** on every start, Silicon Harbor compares the machine with `podman machine inspect`
+  (provider, Rosetta, resources, running, machine OS matching the Podman version) and repairs it. It
+  never deletes the machine without asking, because the environments' volumes live in it.
+- **Linux:**
+  - Rootless Podman on the host.
+  - The requirement checks cover Podman's version, subuid/subgid entries (a one-time elevated fix
+    for users from the corporate directory) and linger.
+  - No group and no daemon.
+- **Devsy:** uses its `podman` provider with an absolute `PODMAN_PATH`. On Windows and macOS,
+  `CONTAINER_CONNECTION` points it to our machine.
+- **Side by side with other tools:** Rancher Desktop, Docker and the user's own Podman machines are
+  not touched. Rootless Podman on Linux is not affected by Docker CE's firewall rules.
 
 ## What we found out
 
@@ -49,9 +102,7 @@ constraints, what we found out, and the options.
   - Rootless Podman runs alongside Docker CE, as long as `podman-docker` is not installed: it takes
     `/usr/bin/docker`, sets `DOCKER_HOST` for every login and links `/run/docker.sock` to rootful
     Podman.
-  - Rootful Podman loses outbound networking while Docker runs (netavark's nftables rules versus
-    Docker's drop policy); Podman 6 removed the workaround.
-  - Rootless Podman cannot checkpoint.
+  - Fedora Workstation ships Podman, because Toolbx needs it.
 - **Windows:**
   - `podman machine` defaults to WSL; Hyper-V has been available since Podman 4.8.
   - Podman 6 (June 2026):
@@ -59,55 +110,89 @@ constraints, what we found out, and the options.
     - `podman system hyperv-prep` lets an admin prepare a computer.
     - `podman machine os update` works only on Hyper-V.
   - Podman's WSL and Hyper-V machines cannot run at the same time.
-  - The WSL path has had recurring start hangs through 6.2.x. The Devsy fork's own Windows CI
-    needed watchdogs for it.
+  - The WSL path has had recurring start hangs through 6.2.x. The Devsy fork's own Windows CI needed
+    watchdogs for it.
 - **macOS:**
   - Podman 6 defaults to libkrun, which cannot use Rosetta (also not allowed by its license).
-  - `applehv` (VZ) can use Rosetta, but only opt-in (`rosetta = true` in `containers.conf`).
-    Podman declined to make it the default because Rosetta crashes with current guest kernels on
-    Sequoia; Tahoe has Apple's fix.
+  - `applehv` (VZ) can use Rosetta, but only opt-in (`rosetta = true` in `containers.conf`). Podman
+    declined to make it the default because Rosetta crashes with current guest kernels on Sequoia;
+    Tahoe has Apple's fix.
   - Podman Desktop's documentation still says Rosetta is on by default, which is outdated.
 - **Intel Macs:** Podman 6 dropped them. Podman 5.8 gets security and critical fixes until the
   second week of June 2027. Podman Desktop ships Podman 5.8 for Intel and Podman 6 for Apple
   Silicon until then.
 - **Podman Desktop:**
-  - Adds onboarding, an updater for Podman, managed and locked settings
-    (`%PROGRAMDATA%\Podman Desktop\`, `/Library/Application Support/io.podman_desktop.PodmanDesktop/`),
-    CA sync and a Docker context per machine.
+  - Adds onboarding, an updater for Podman, managed and locked settings, CA sync and a Docker
+    context per machine.
   - It has no command-line tool or API that another app could drive; it calls `podman` itself.
   - It shows machines created with the command line.
+  - Its defaults (WSL on Windows, libkrun without Rosetta on Apple Silicon) are the opposite of
+    what we need, which is why Silicon Harbor creates the machine itself.
+
+### Rootless Podman
+
+- **Start delay with keep-id:**
+  - Rootless Podman cannot use the kernel's ID-mapped mounts. With `--userns=keep-id` it copies a
+    container image once per mapping and changes the owner of every file.
+  - Reported first starts: 3 minutes for a 2.36 GB image (then 222 ms), 144 s elsewhere.
+  - The copy is reused while the mapping stays the same, so with keep-id the cost hits the first
+    start of each new or rebuilt container image, not every start. It also takes extra disk space.
+  - A recent fix in Podman's storage library (container-libs #1022) corrects a check that wrongly
+    ruled out ID-mapped image layers for rootless users. Whether that helps in practice is
+    unconfirmed.
+- **Mitigations:**
+  - **Warm-up:** right after a build or pull, start a throwaway container with the same mapping, in
+    the background.
+  - **fuse-overlayfs:** maps users at runtime without copying. File access to the container image
+    gets slower through FUSE, but most file access in a dev container goes to the source tree
+    (bind mount or volume) and the container's own changes, not to the base image. Switching
+    requires `podman system reset`.
+  - **Root in the container without keep-id:** no copy, because container root is the host user.
+    Changes our container image conventions, so only a fallback.
+- **Other differences from Docker:**
+  - A default limit of 2048 processes per container.
+  - Fewer default capabilities (no `AUDIT_WRITE`, `MKNOD`, `NET_RAW`).
+  - Containers stop at logout unless linger is on; Devsy already warns about that.
+  - Services on the host that listen only on 127.0.0.1 are not reachable from containers.
+  - Rootless storage does not work on NFS.
+  - Users from SSSD/AD often have no subuid ranges.
 
 ### Devsy and Silicon Harbor with Podman
 
-- **Devsy decides between Docker and Podman** by running `<DOCKER_PATH> --version`.
-  - With `DOCKER_PATH=podman` it uses its Podman paths: `--userns=keep-id`, builds with
-    `podman buildx build` (Buildah), the workspace chown, and starting `podman machine` or
-    `podman.socket`.
-  - The `docker` CLI pointed at Podman's socket does not work: Devsy treats it as Docker, and
-    builds need BuildKit, which Podman's API does not offer.
-- **Our fork's credential sidecar and clone-into-volume** only work with a provider named
-  `docker`. With provider `docker` and `DOCKER_PATH=podman` they run, but need testing:
-  - `--network container:` together with keep-id (rootless);
-  - the iptables redirect;
-  - `--tmpfs …:uid=`;
-  - `container inspect` returning the image name with a `localhost/` prefix;
-  - `version {{.Server.Arch}}`.
-- **The bootstrap container for clone-into-volume** ships the `docker` CLI and mounts
-  `/var/run/docker.sock`; it needs a Podman variant.
-- **Silicon Harbor:** the engine-specific code is the requirement checks and installers
-  (`container-engine.ts` with `rdctl`, `moby-engine`, the `docker` group), the error rules in
-  `devsy/errors.ts`, PATH handling in `devsy/env.ts`, user texts and docs, and about a dozen test
-  files.
+- **Devsy decides between Docker and Podman** by running `<PODMAN_PATH> --version`. For Podman it
+  builds with `podman buildx build` (Buildah), adds `--userns=keep-id`, chowns the workspace, and
+  starts `podman machine` or `podman.socket`.
+- **The `docker` CLI pointed at Podman's socket does not work:** Devsy treats it as Docker, and
+  builds need BuildKit, which Podman's API does not offer.
+- **Fixes needed in our fork:**
+  - The credential sidecar, clone-into-volume and the bootstrap container only work with a
+    provider named `docker`. They should check the driver instead.
+  - The sidecar's commands need Podman variants:
+    - the architecture query (`version {{.Server.Arch}}`);
+    - image names with a `localhost/` prefix;
+    - `--tmpfs …:uid=`;
+    - error texts.
+  - Devsy adds keep-id when the *local* user isn't root (`os.Getuid() != 0`). It should decide by
+    whether the engine is rootless.
+  - Devsy's preflight starts the default machine, not the one of the active connection.
+  - The bootstrap container for clone-into-volume ships the `docker` CLI and mounts
+    `/var/run/docker.sock`. It needs `podman-remote` and the engine's socket path.
+  - Podman's "engine unreachable" messages need the same error code as Docker's.
+- **Silicon Harbor:** the engine-specific code is:
+  - the requirement checks and installers (`container-engine.ts` with `rdctl`, `moby-engine`, the
+    `docker` group);
+  - the error rules in `devsy/errors.ts`;
+  - PATH handling in `devsy/env.ts`;
+  - user texts and docs, and about a dozen test files.
 
 ### Rancher Desktop's direction
 
 - **1.x** is maintained (1.25.0, November 2026); no end of life is announced.
 - **2.0** is a rewrite in alpha (Alpha 3, November 2026, no release date):
   - Lima on every platform; on Windows Lima's `wsl2` driver, so still WSL's kernel.
-  - An openSUSE guest; moby, and containerd again.
+  - An openSUSE guest; moby and containerd, no Podman.
   - A new daemon `rdd` instead of `rdctl`, new paths and context names.
   - No migration from 1.x, no locked settings yet.
-- For us, 2.0 is a new integration either way, and it is not Podman.
 
 ### Hyper-V and HCS on Windows
 
@@ -161,121 +246,119 @@ Both run on the Windows hypervisor and boot a VM with its own kernel.
 - **The translator is a property of the VM, not of the container image.** Switching from Rosetta to
   FEX or QEMU would not change the dev container images.
 
-## Options
+## Snapshots instead of process checkpoints
 
-### A. Stay on Rancher Desktop (Docker CE on Linux)
+Use cases:
 
-- **For it:**
-  - Reliable.
-  - Supports Intel Macs.
-  - Dev Containers users share the same engine without friction.
-- **Against it:**
-  - No Podman, so no checkpointing.
-  - WSL's kernel on Windows.
-  - Users can change its settings, which we have to detect.
-  - Different engines on Linux and Windows/macOS.
-  - The 2.0 rewrite means a new integration anyway.
+1. **CI failure to laptop.** A test fails in CI; the user opens the job's state in an environment
+   on their laptop and continues debugging.
+2. **Continue on a remote machine.** Move a running environment from the laptop to a bigger machine
+   (or the grid), for example while the laptop is shut down.
+3. **Hand over to a colleague.** Snapshot a development or debugging session and send it to a
+   colleague.
 
-### B. Podman Desktop with `podman machine`
+**What a snapshot contains:**
 
-- **For it:**
-  - An existing app installs and updates Podman.
-  - IT can lock some settings.
-- **Against it:**
-  - No interface Silicon Harbor can control.
-  - Its defaults are the opposite of what we need: WSL on Windows, libkrun without Rosetta on Apple
-    Silicon.
-  - Users can change the machine in its UI. Whether the provider and Rosetta settings can be locked
-    is unconfirmed.
+| Part | Where it lives | Captured by |
+| --- | --- | --- |
+| Container image | Registry | Referenced, not copied |
+| Changes to the container's filesystem | The container's writable layer | `podman commit` (pauses briefly, makes an image layer) |
+| Source tree | Volume (Windows/macOS) or bind mount (Linux) | `podman volume export`, or a tar of the host folder |
+| Configuration | devcontainer.json, origin | Metadata |
+| Running processes | Memory, open files, connections | Only CRIU; not captured |
+| Credentials | Sidecar, `/run/secrets` | Never captured; the container is credential-free |
 
-### C. `podman machine`, set up by Silicon Harbor
+**Why filesystem only:**
 
-Silicon Harbor installs Podman (Windows MSI, macOS pkg) and creates its own named machine with fixed
-settings:
+- Filesystem snapshots cover use cases 1 and 3 and most of 2. They work rootless and with any
+  engine, and across platforms: an x86 snapshot runs on a Mac under Rosetta.
+- Process checkpoints (CRIU) add a lot of work for little extra value:
+  - Podman checkpoints only rootful containers, and restores only rootful.
+  - A checkpoint needs the same architecture and a compatible CPU. Checkpoints from Apple Silicon
+    can't move to x86; processes running under Rosetta can't move at all.
+  - Volumes travel with a checkpoint, bind mounts don't.
+  - GUI programs using X11 forwarding die when their display connection to the laptop breaks.
+  - Restoring someone else's checkpoint runs their process memory under a privileged engine; CRI-O
+    reportedly dropped container restore over exactly that trust problem.
+  - Kubernetes can checkpoint (kubelet API, beta since 1.30) but not restore.
+- **DMTCP**, as used by Apptainer, checkpoints processes without root. It's experimental in
+  Apptainer, needs programs to be started under DMTCP from the beginning, and isn't a fit for whole
+  dev environments.
 
-- Hyper-V on Windows;
-- `applehv` with Rosetta on macOS;
-- rootful;
-- the host's CA certificates imported (`--import-native-ca`).
+**Format and flow (sketch, a feature of its own):**
 
-It checks the machine on every start (`podman machine inspect`) and repairs it if needed. Devsy runs
-with `DOCKER_PATH=podman` and the machine's connection. Podman Desktop stays optional and shows the
-same machine.
+- An OCI artifact in the company registry: a layer with the container's changes, a layer with the
+  source tree, and metadata (container image, devcontainer config, commit, origin).
+- Personal data that doesn't belong in a snapshot: shell history, and personal files in the home
+  directory. The git identity could be injected like the credentials, so it never ends up in the
+  container.
+- Silicon Harbor gets "Share snapshot" and "Open snapshot".
+- **CI:** doesn't run in containers yet. When it moves into containers, its jobs run in the same dev
+  container as the laptops, with the workspace in a volume. A failed job publishes a snapshot.
 
-- **For it:**
-  - Podman everywhere, with checkpointing.
-  - Our own kernel on Windows: Fedora CoreOS with a current Fedora kernel. A custom image is
-    possible with `--image`.
-  - One setup.
-  - Only a handful of commands, comparable to today's `rdctl` calls.
-- **Against it:**
-  - Intel Macs only get Podman 5.8 until June 2027.
-  - Rosetta has to be switched on explicitly, and upstream doesn't test it by default.
-  - Hyper-V is less tested than Podman's WSL path.
-  - Whether it runs alongside Rancher Desktop's WSL VM is untested.
+## Options considered
 
-### D. Lima, set up by Silicon Harbor, with Podman inside
-
-Silicon Harbor ships a Lima template (guest OS, Podman, binfmt translators) and runs `limactl`.
-
-- **For it:**
-  - Full control over the guest OS, kernel and translators (Rosetta with AOT caching, FEX).
-  - Supports Intel Macs.
-  - Linux via QEMU.
-- **Against it:**
-  - On Windows, the own-kernel driver (`hcs`) is experimental; otherwise WSL2 with Microsoft's
-    kernel.
-  - More of our own code: the template, provisioning and socket forwarding. Probably a few thousand
-    lines, not a Rancher Desktop.
-
-### E. The same VM on Linux (combines with C or D)
-
-Run Podman in a VM on Linux too (`podman machine` uses QEMU there) instead of on the host.
-
-- **For it:**
-  - The same kernel, rootful Podman, checkpointing and UID behaviour on all three platforms.
-  - Docker CE on the host doesn't interfere.
-- **Against it:**
-  - A VM on Linux.
-  - Volumes instead of bind mounts. We already use volumes on Windows and macOS.
-
-### Comparison
-
-| | A Rancher Desktop | B Podman Desktop | C podman machine | D Lima |
+| | A Rancher Desktop | B Podman Desktop | C podman machine (chosen) | D Lima |
 | --- | --- | --- | --- | --- |
-| Podman, checkpointing | no | yes | yes (rootful) | yes |
-| One setup on all platforms | no | partly | yes (with E) | yes, Windows weak |
+| Podman | no | yes | yes | yes |
+| One setup on all platforms | no | partly | yes | yes, Windows weak |
 | Own kernel on Windows | no (WSL) | if Hyper-V is picked | yes (Hyper-V) | experimental (`hcs`) |
 | Users can't misconfigure | no | no | yes (own machine, checked) | yes |
 | x86 on Apple Silicon | Rosetta | default without Rosetta | Rosetta, switched on | Rosetta, AOT cache, FEX possible |
 | Intel Macs after June 2027 | yes | no | no | yes |
 | Our effort | small (exists) | small, but fighting defaults | small | medium |
-| Alongside Rancher Desktop during the move | – | yes | to be tested | yes |
 
-## Recommendation
-
-**C, probably with E.** It is the only option that brings Podman, our own kernel on Windows, one
-setup, and a configuration users can't break, without building a VM manager. D is the fallback if
-Hyper-V disappoints, or once Lima's `hcs` driver matures.
+- **A. Stay on Rancher Desktop:**
+  - Reliable, supports Intel Macs.
+  - But no Podman, WSL's kernel, settings users can change, a different engine on Linux, and the
+    2.0 rewrite means a new integration anyway.
+- **B. Podman Desktop:**
+  - No interface Silicon Harbor can control.
+  - Its defaults are the opposite of what we need, and users can change the machine in its UI.
+- **D. Lima with Podman inside:**
+  - Full control over the guest and translators, and supports Intel Macs.
+  - But only an experimental driver for its own kernel on Windows, and more of our own code. It
+    stays the fallback if Hyper-V disappoints.
+- **E. Podman in a VM on Linux too:**
+  - Not taken for now. With rootless everywhere, its main argument (checkpointing on Linux) is
+    gone.
+  - It remains an option if we want to control the kernel on Linux as well.
 
 ## Open questions
 
 1. **Intel Macs after June 2027:** keep running the unsupported Podman 5.8 until they leave the
-   fleet in 2028, or use D only there? The second breaks "one setup".
-2. **Linux on the host or in a VM (E)?** Rootless Podman on the host cannot checkpoint.
-3. **Spike for C.** On a Windows 11 computer, a Tahoe Mac, and Linux (`podman machine` with QEMU),
-   check:
-   - checkpoint and restore of a dev container in the machine (CRIU in the machine image);
-   - the Landlock ABI version of the machine's kernel;
-   - Rosetta active in an `applehv` machine (`/proc/sys/fs/binfmt_misc/rosetta`);
-   - one build and one test run each under native arm, Rosetta, QEMU and, if possible, FEX;
-   - our credential sidecar and clone-into-volume with `DOCKER_PATH=podman`;
-   - builds of our own and a few team Dockerfiles with Buildah;
-   - `credHelpers` from `~/.docker/config.json` for image pulls;
-   - the Hyper-V machine running at the same time as Rancher Desktop's WSL VM, and the `applehv`
-     machine next to Rancher Desktop's VM.
-4. **Mixed containers:** prototype an arm AlmaLinux 8 image with an x86 library tree and
-   `patchelf`, and a Box64 variant.
+   fleet in 2028, or use Lima (D) only there? The second breaks "one setup".
+2. **Start delay:** warm-up only, or warm-up plus fuse-overlayfs? Decided by the spike's
+   measurements.
+3. **Grid provider:** how Devsy starts and reaches environments on grid nodes over SSH. Upstream
+   DevPod had a separate SSH provider that may be a starting point (not checked).
+
+## Spike
+
+**On Linux (here):** rootless Podman, in a separate test user or a Fedora container.
+
+- Our real dev container image (RHEL/AlmaLinux, a few GB), first and second start, plus disk use:
+  - kernel overlay with keep-id;
+  - fuse-overlayfs with keep-id;
+  - root in the container without keep-id.
+- Bind mounts with keep-id: ownership of files written by the container user and by setup steps
+  running as root.
+- Our credential sidecar and clone-into-volume with `PODMAN_PATH`, rootless: the iptables redirect
+  in the container's network namespace.
+- Builds of our own and a few team Dockerfiles with Buildah.
+- `credHelpers` from `~/.docker/config.json` for image pulls.
+- A filesystem snapshot (commit plus source tree) and opening it as a new environment.
+
+**On a Tahoe Mac and a Windows 11 computer (later):**
+
+- Machine creation and checks as Silicon Harbor would run them.
+- Rosetta active in the `applehv` machine (`/proc/sys/fs/binfmt_misc/rosetta`), plus one build and
+  one test run under native arm, Rosetta and QEMU.
+- The Landlock ABI version of the machine's kernel.
+- The machine running alongside Rancher Desktop.
+
+**Mixed containers:** prototype an arm AlmaLinux 8 image with an x86 library tree and `patchelf`,
+and a Box64 variant.
 
 ## Sources
 
@@ -291,21 +374,32 @@ Hyper-V disappoints, or once Lima's `hcs` driver matures.
   [Hyper-V file sharing (#29974)](https://github.com/podman-container-tools/podman/issues/29974),
   [Hyper-V next to WSL (#27774)](https://github.com/containers/podman/issues/27774),
   [BuildKit API (#17836)](https://github.com/containers/podman/issues/17836),
-  [Fedora netavark nftables known issues](https://www.fedoraproject.org/wiki/Changes/NetavarkNftablesDefault),
   [libhvee](https://github.com/containers/libhvee)
+- Rootless:
+  [keep-id copy and chown (#24118)](https://github.com/containers/podman/discussions/24118),
+  [podman-run: `idmap` rootful only](https://docs.podman.io/en/v5.6.1/markdown/podman-run.1.html),
+  [ID-mapped lower layers probe (container-libs #1022)](https://github.com/podman-container-tools/container-libs/pull/1022),
+  [fuse-overlayfs (#17933)](https://github.com/containers/podman/issues/17933),
+  [slow first start (outrig #284)](https://github.com/tgockel/outrig/issues/284),
+  [slow first start (scion #7155)](https://github.com/GoogleCloudPlatform/scion/issues/7155)
+- Checkpoints:
+  [rootless checkpoint (#8421)](https://github.com/podman-container-tools/podman/issues/8421),
+  [CRIU and seccomp (#3244)](https://github.com/checkpoint-restore/criu/issues/3244),
+  [KEP-5823 pod-level checkpoint/restore](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/5823-pod-level-checkpoint-restore),
+  [CRI-O restore unsupported](https://certdirectory.io/blog/cri-o-checkpoint-restore-is-now-unsupported-what-to-do),
+  [Apptainer checkpoint feature](https://apptainer.org/docs/user/main/checkpoint.html),
+  [SingularityCE on DMTCP](https://groups.google.com/g/singularity-ce/c/4xTgiQm634A)
 - Podman Desktop:
   [Windows install](https://podman-desktop.io/docs/installation/windows-install),
   [Intel Mac transition](https://podman-desktop.io/blog/intel-mac-podman-6-transition),
   [managed configuration](https://podman-desktop.io/docs/configuration/managed-configuration),
-  [settings reference](https://podman-desktop.io/docs/configuration/settings-reference),
   [Rosetta](https://podman-desktop.io/docs/podman/rosetta)
 - Rancher Desktop:
   [Welcome to 2.0](https://docs.rancherdesktop.io/blog/welcome-to-rancher-desktop-2/),
   [Installing 2.0](https://docs.rancherdesktop.io/blog/installing-rancher-desktop-2/),
   [2.0 releases](https://github.com/rancher-sandbox/rancher-desktop-2/releases),
   [Lima 2.3 bump (#1174)](https://github.com/rancher-sandbox/rancher-desktop-2/pull/1174),
-  [1.x releases](https://github.com/rancher-sandbox/rancher-desktop/releases),
-  [Rosetta issue #11481](https://github.com/rancher-sandbox/rancher-desktop/issues/11481)
+  [1.x releases](https://github.com/rancher-sandbox/rancher-desktop/releases)
 - Lima:
   [2.3 announcement](https://www.cncf.io/blog/2026/11/08/lima-v2-3-native-on-windows-vmnet-on-linux-and-menu-tui/),
   [HCS driver](https://lima-vm.io/docs/config/vmtype/hcs/),
