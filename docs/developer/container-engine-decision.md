@@ -18,6 +18,7 @@ Harbor sets up itself. This page records the decisions, the reasons and what we 
 | Rootless or rootful              | Rootless everywhere: laptops, machines and the compute grid use the same UID model                                                                            |
 | Checkpoints                      | Filesystem snapshots, no process checkpoints (CRIU). See [Snapshots](#snapshots-instead-of-process-checkpoints)                                               |
 | Source tree on Linux             | Stays a bind mount, so it can be used from the host. Volumes only on Windows and macOS, against slow file sharing. Revisit if bind mounts cause too much trouble |
+| Storage                          | fuse-overlayfs instead of the kernel overlay; write-heavy folders (home caches, `/tmp`) outside the container's own layer. See [measurements](#measurements-kernel-overlay-and-fuse-overlayfs) |
 | Podman machine on quit           | Keeps running when Silicon Harbor quits (a tray icon may come later)                                                                                          |
 | Older Silicon Harbor versions    | No backwards compatibility, no migration of existing environments                                                                                             |
 | Compute grid                     | Remote environments on the grid run on its rootless Podman. A custom provider starts them over SSH until a management API exists                            |
@@ -149,6 +150,58 @@ their own.
     requires `podman system reset`.
   - **Root in the container without keep-id:** no copy, because container root is the host user.
     Changes our container image conventions, so only a fallback.
+
+#### Measurements: kernel overlay and fuse-overlayfs
+
+Measured in December 2026 on one Linux laptop:
+
+- **Setup:**
+  - Rootless Podman 6.2.1 with runc.
+  - Storage on ext4, which has no reflink.
+  - A test image of 861 MB: AlmaLinux 8 with gcc/g++, Java 17, Python 3.11, and a user with sudo.
+- **Method:** start times were measured once per variant. The file-access figures are averages of
+  three runs, alternating between the two storage variants.
+
+| Start and disk | Kernel overlay | fuse-overlayfs |
+| --- | --- | --- |
+| First start with keep-id | 9.3 s | 0.6 s |
+| Further starts | 0.3–0.45 s | 0.6–0.7 s |
+| Disk after the first keep-id start | doubled (922 → 1829 MB) | unchanged |
+| After a rebuild with one small change | another 9.4 s and +900 MB | no cost |
+
+Podman maps the whole image, not individual layers. With the kernel overlay, every new or rebuilt
+image costs about 10 s per GB (on ext4) and the same amount of disk again, until old images are
+removed.
+
+| File access in the container | Kernel overlay | fuse-overlayfs | Difference |
+| --- | --- | --- | --- |
+| Reading all of `/usr`, already cached | 0.25 s | 1.6 s | about 6× slower |
+| Compiling C++ 10 times | 17.9 s | 19.3 s | +8% |
+| Python imports 20 times | 1.53 s | 1.89 s | +24% |
+| `java -version`, `rpm -qa`, stat of the root filesystem | – | – | no clear difference |
+| 20,000 small files in the container's own layer | 1.1 s | 6.3 s | about 5.7× slower |
+| 20,000 small files in a bind mount | 0.9 s | 1.4 s | +50%, unexplained (these don't go through FUSE) |
+| 1 GB written to the container's own layer | 2.6 s | 3.4 s | about +30%, noisy |
+| 1 GB written to a bind mount | 1.1 s | 1.3 s | noise |
+
+**Decision:** fuse-overlayfs.
+
+- **What it removes:** the start delay, the doubled disk use and the cost of every rebuild.
+- **What it costs:**
+  - Moderate for typical tool work: compiling +8%, Python +24%.
+  - High only for many writes into the container's own layer.
+- **What we do about that:** keep those writes out of the layer. Our dev containers already do
+  most of it:
+  - their `devcontainer.json` puts `/home` and the important caches into named volumes;
+  - the source tree is a bind mount or volume anyway;
+  - what remains in the layer is mainly package installs at runtime and `/tmp`.
+
+**Caveats:**
+
+- One machine and one file system; the test image is smaller than typical dev container images.
+- Only about 2 GB of free RAM during the test.
+- On btrfs (Fedora's default), the kernel overlay's copy might be cheaper; not measured.
+- Inside the Podman machines on Windows and macOS, the numbers can differ.
 - **Other differences from Docker:**
   - A default limit of 2048 processes per container.
   - Fewer default capabilities (no `AUDIT_WRITE`, `MKNOD`, `NET_RAW`).
@@ -328,8 +381,8 @@ Use cases:
 
 1. **Intel Macs after June 2027:** keep running the unsupported Podman 5.8 until they leave the
    fleet in 2028, or use Lima (D) only there? The second breaks "one setup".
-2. **Start delay:** warm-up only, or warm-up plus fuse-overlayfs? Decided by the spike's
-   measurements.
+2. **`/tmp`:** whether it should go on tmpfs too, and whether the user docs for repositories
+   should recommend volumes for `/home` and caches to every team.
 3. **Grid provider:** how Devsy starts and reaches environments on grid nodes over SSH. Upstream
    DevPod had a separate SSH provider that may be a starting point (not checked).
 
@@ -337,10 +390,12 @@ Use cases:
 
 **On Linux (here):** rootless Podman, in a separate test user or a Fedora container.
 
-- Our real dev container image (RHEL/AlmaLinux, a few GB), first and second start, plus disk use:
-  - kernel overlay with keep-id;
-  - fuse-overlayfs with keep-id;
-  - root in the container without keep-id.
+- Done: start delay and file access with the kernel overlay and fuse-overlayfs (see
+  [measurements](#measurements-kernel-overlay-and-fuse-overlayfs)).
+- Our real dev container (a few GB) with fuse-overlayfs, with `/home` and the caches in volumes as
+  its `devcontainer.json` sets them up: a typical build and test run.
+- On a Fedora machine (btrfs): repeat the measurements, to see whether reflinks make the kernel
+  overlay's copy cheap enough to reconsider.
 - Bind mounts with keep-id: ownership of files written by the container user and by setup steps
   running as root.
 - Our credential sidecar and clone-into-volume with `PODMAN_PATH`, rootless: the iptables redirect
