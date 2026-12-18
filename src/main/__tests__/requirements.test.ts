@@ -2,8 +2,13 @@
 
 import { describe, expect, it } from "vitest"
 import { ICR_MIN_VERSION } from "../credentials/ibmcloud"
+import { linuxPodmanSettings } from "../engine/podman"
 import { loadManifest, ManifestSchema } from "../installers/manifest"
-import { linuxDocker, rancherDesktop } from "../requirements/container-engine"
+import {
+  linuxPodman,
+  nextSubidEntry,
+  rancherDesktop,
+} from "../requirements/container-engine"
 import { credentialHelper } from "../requirements/credential-helper"
 import {
   dockerConfigPath,
@@ -165,102 +170,223 @@ describe("container engine: Rancher Desktop (Windows)", () => {
   })
 })
 
-describe("container engine: Docker Engine (Linux)", () => {
+describe("container engine: Podman (Linux)", () => {
   const fedora = 'NAME="Fedora Linux"\nID=fedora\nVERSION_ID=43\n'
+  const PODMAN = "/usr/bin/podman"
+  const INFO = `${PODMAN} info --format {{json .}}`
+  const LINGER = "loginctl show-user dev --property=Linger --value"
+  const info = (runtime = "crun", uidmap = 2) =>
+    ok(
+      JSON.stringify({
+        host: {
+          ociRuntime: { name: runtime },
+          idMappings: {
+            uidmap: Array.from({ length: uidmap }, (_, i) => ({
+              container_id: i,
+            })),
+          },
+        },
+      }),
+    )
   const linuxHost = (
-    commands: Record<string, ReturnType<typeof ok>>,
-    osRelease = fedora,
-    docker = true,
+    commands: Record<string, ReturnType<typeof ok>> = {},
+    {
+      osRelease = fedora,
+      installed = ["podman", "crun", "fuse-overlayfs"],
+    }: { osRelease?: string; installed?: string[] } = {},
   ) =>
     new FakeHost({
       platform: "linux",
       userName: "dev",
-      path: docker ? { docker: "/usr/bin/docker" } : {},
-      files: { "/etc/os-release": osRelease },
-      commands,
+      env: { XDG_RUNTIME_DIR: "/run/user/1000" },
+      path: Object.fromEntries(
+        installed
+          .filter((name) => name !== "fuse-overlayfs")
+          .map((name) => [name, `/usr/bin/${name}`]),
+      ),
+      files: {
+        "/etc/os-release": osRelease,
+        ...(installed.includes("fuse-overlayfs")
+          ? { "/usr/bin/fuse-overlayfs": "" }
+          : {}),
+      },
+      commands: {
+        [`${PODMAN} --version`]: ok("podman version 6.2.1\n"),
+        [INFO]: info(),
+        [LINGER]: ok("yes\n"),
+        ...commands,
+      },
     })
 
-  it("is ok when docker info answers", async () => {
-    const host = linuxHost({
-      "/usr/bin/docker info --format {{.ServerVersion}}": ok("28.5.2\n"),
-    })
-    expect(await linuxDocker.check(fakeContext(host))).toEqual({
+  it("is ok when Podman runs with crun, subordinate IDs and linger", async () => {
+    expect(await linuxPodman.check(fakeContext(linuxHost()))).toEqual({
       id: "container-engine",
-      title: "Docker Engine",
+      title: "Container engine",
       state: "ok",
-      version: "28.5.2",
-      detail: "Running.",
+      version: "6.2.1",
+      detail: "Podman is ready.",
     })
   })
 
-  it("installs moby-engine on Fedora with one password prompt", async () => {
-    const host = linuxHost({ "id -nG": ok("dev wheel") }, fedora, false)
+  it("installs the packages on Fedora with one password prompt", async () => {
+    const host = linuxHost({}, { installed: ["podman"] })
     const ctx = fakeContext(host)
-    expect(await linuxDocker.check(ctx)).toMatchObject({
+    expect(await linuxPodman.check(ctx)).toMatchObject({
       state: "missing",
-      fix: { label: "Install", needsRelogin: true },
+      fix: { label: "Install" },
     })
-    const outcome = await linuxDocker.fix?.(ctx)
+    await linuxPodman.fix?.(ctx)
     expect(host.elevatedRuns).toEqual([
-      "/bin/sh -c dnf install -y moby-engine && systemctl enable --now docker && usermod -aG docker 'dev'",
+      "/bin/sh -c dnf install -y podman crun fuse-overlayfs",
     ])
-    expect(outcome).toEqual({ needsRelogin: true })
   })
 
-  it("does not offer an install on other distributions", async () => {
-    const host = linuxHost({}, 'ID="opensuse-tumbleweed"\n', false)
-    const status = await linuxDocker.check(fakeContext(host))
-    expect(status.state).toBe("missing")
+  it("names the missing packages on other distributions", async () => {
+    const host = linuxHost(
+      {},
+      { osRelease: 'ID="opensuse-tumbleweed"\n', installed: ["podman"] },
+    )
+    const status = await linuxPodman.check(fakeContext(host))
+    expect(status).toMatchObject({
+      state: "missing",
+      detail:
+        "Install crun, fuse-overlayfs with your distribution's package manager.",
+    })
     expect(status.fix).toBeUndefined()
-    await expect(linuxDocker.fix?.(fakeContext(host))).rejects.toThrow(/Fedora/)
+    await expect(linuxPodman.fix?.(fakeContext(host))).rejects.toThrow(/Fedora/)
   })
 
-  it("starts a stopped service", async () => {
+  it("offers an update for an old Podman", async () => {
     const host = linuxHost({
-      "/usr/bin/docker": fail("Cannot connect"),
-      "systemctl is-active docker": ok("inactive\n"),
-      "id -nG": ok("dev docker"),
+      [`${PODMAN} --version`]: ok("podman version 4.9.4"),
     })
     const ctx = fakeContext(host)
-    expect(await linuxDocker.check(ctx)).toMatchObject({
+    expect(await linuxPodman.check(ctx)).toMatchObject({
       state: "warn",
-      detail: "Installed, but not running.",
-      fix: { label: "Start" },
+      version: "4.9.4",
+      fix: { label: "Update" },
     })
-    await linuxDocker.fix?.(ctx)
-    expect(host.elevatedRuns[0]).toContain("systemctl enable --now docker")
+    await linuxPodman.fix?.(ctx)
+    expect(host.elevatedRuns).toEqual([
+      "/bin/sh -c dnf upgrade -y podman crun fuse-overlayfs",
+    ])
   })
 
-  it("adds the user to the docker group, then asks to log in again", async () => {
+  it("shows why Podman does not work", async () => {
+    const broken = linuxHost({
+      [INFO]: fail(
+        'Error: default OCI runtime "crun" not found: invalid argument',
+      ),
+    })
+    expect(await linuxPodman.check(fakeContext(broken))).toMatchObject({
+      state: "warn",
+      detail:
+        'Podman is installed, but it does not work: Error: default OCI runtime "crun" not found: invalid argument',
+    })
+    const runc = linuxHost({ [INFO]: info("runc") })
+    expect((await linuxPodman.check(fakeContext(runc))).detail).toContain(
+      "runc instead of crun",
+    )
+  })
+
+  it("gives a user without subordinate IDs the next free range", async () => {
     const host = linuxHost({
-      "/usr/bin/docker": fail("permission denied while trying to connect"),
-      "systemctl is-active docker": ok("active\n"),
-      "id -nG": ok("dev wheel"),
-      "getent group docker": ok("docker:x:973:\n"),
+      [INFO]: info("crun", 1),
+      [`${PODMAN} system migrate`]: ok(),
+      podman: ok(),
+    })
+    host.files["/etc/subuid"] = "alice:100000:65536\nbob:165536:65536\n"
+    host.files["/etc/subgid"] = "alice:100000:65536\n"
+    const ctx = fakeContext(host)
+    expect(await linuxPodman.check(ctx)).toMatchObject({
+      state: "warn",
+      detail: "Your user account is not set up for containers yet.",
+      fix: { label: "Set up" },
+    })
+    await linuxPodman.fix?.(ctx)
+    expect(host.elevatedRuns).toEqual([
+      "/bin/sh -c printf '%s\\n' 'dev:231072:65536' >>/etc/subuid && printf '%s\\n' 'dev:231072:65536' >>/etc/subgid",
+    ])
+    expect(host.runs).toContain("podman system migrate")
+  })
+
+  it("turns on linger, with a password prompt only when needed", async () => {
+    const host = linuxHost({
+      [LINGER]: ok("no\n"),
+      "loginctl enable-linger": ok(),
     })
     const ctx = fakeContext(host)
-    expect(await linuxDocker.check(ctx)).toMatchObject({
+    expect(await linuxPodman.check(ctx)).toMatchObject({
       state: "warn",
-      detail: "Installed, but your user is not in the docker group.",
-      fix: { label: "Add me to the group", needsRelogin: true },
+      detail: "Your environments stop when you log out.",
+      fix: { label: "Keep them running" },
     })
-    expect(await linuxDocker.fix?.(ctx)).toEqual({ needsRelogin: true })
-    expect(host.elevatedRuns).toEqual(["/bin/sh -c usermod -aG docker 'dev'"])
+    await linuxPodman.fix?.(ctx)
+    expect(host.runs).toContain("loginctl enable-linger")
+    expect(host.elevatedRuns).toEqual([])
 
-    host.commands["getent group docker"] = ok("docker:x:973:dev\n")
-    expect(await linuxDocker.check(ctx)).toMatchObject({
-      state: "warn",
-      detail: "Added to the docker group. Log out and back in once to finish.",
-    })
+    host.commands["loginctl enable-linger"] = fail("Access denied")
+    await linuxPodman.fix?.(ctx)
+    expect(host.elevatedRuns).toEqual([
+      "/bin/sh -c loginctl enable-linger 'dev'",
+    ])
   })
 
   it("refuses unexpected user names instead of passing them to a shell", async () => {
-    const host = linuxHost({}, fedora, false)
+    const host = linuxHost({}, { installed: [] })
     host.userName = "dev'; rm -rf /"
-    await expect(linuxDocker.fix?.(fakeContext(host))).rejects.toThrow(
+    await expect(linuxPodman.fix?.(fakeContext(host))).rejects.toThrow(
       /user name/,
     )
     expect(host.elevatedRuns).toEqual([])
+  })
+
+  it("picks a subordinate ID range after all ranges in use", () => {
+    expect(nextSubidEntry("dev", "", "")).toBe("dev:100000:65536")
+    expect(
+      nextSubidEntry(
+        "dev",
+        "dockremap:100000000:100000001\n# comment\n",
+        "x:100000:65536",
+      ),
+    ).toBe("dev:200000001:65536")
+  })
+})
+
+describe("Podman settings (Linux)", () => {
+  it("uses a store and runtime of Silicon Harbor's own", () => {
+    const settings = linuxPodmanSettings({
+      homeDir: "/home/dev",
+      env: { XDG_RUNTIME_DIR: "/run/user/1000" },
+      userName: "dev",
+    })
+    expect(settings.env).toEqual({
+      CONTAINERS_STORAGE_CONF: "/home/dev/.silicon-harbor/podman/storage.conf",
+      CONTAINERS_CONF_OVERRIDE:
+        "/home/dev/.silicon-harbor/podman/containers.conf",
+    })
+    expect(settings.graphRoot).toBe(
+      "/home/dev/.local/share/silicon-harbor/containers/storage",
+    )
+    const [storage, containers] = settings.files.map((f) => f.content)
+    expect(storage).toContain(
+      'runroot = "/run/user/1000/silicon-harbor/containers"',
+    )
+    expect(storage).toContain('mount_program = "/usr/bin/fuse-overlayfs"')
+    expect(containers).toContain('runtime = "crun"')
+  })
+
+  it("falls back to /tmp without XDG_RUNTIME_DIR", () => {
+    const settings = linuxPodmanSettings({
+      homeDir: "/home/dev",
+      env: { XDG_DATA_HOME: "/data", SH_DEVSY_HOME: "/sh" },
+      userName: "dev",
+    })
+    expect(settings.files[0]?.path).toBe("/sh/podman/storage.conf")
+    expect(settings.graphRoot).toBe("/data/silicon-harbor/containers/storage")
+    expect(settings.files[0]?.content).toContain(
+      'runroot = "/tmp/silicon-harbor-containers-dev"',
+    )
   })
 })
 

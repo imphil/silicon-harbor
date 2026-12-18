@@ -180,18 +180,18 @@ function requirementsFor(
       firstRun
         ? {
             id: "container-engine",
-            title: "Docker Engine",
+            title: "Container engine",
             state: "warn",
-            version: "28.5",
-            detail: "Installed, but your user is not in the docker group.",
-            fix: { label: "Add me to the group", needsRelogin: true },
+            version: "6.2.1",
+            detail: "Your environments stop when you log out.",
+            fix: { label: "Keep them running" },
           }
         : {
             id: "container-engine",
-            title: "Docker Engine",
+            title: "Container engine",
             state: "ok",
-            version: "28.5",
-            detail: "Running.",
+            version: "6.2.1",
+            detail: "Podman is ready.",
           },
       icr,
       firstRun
@@ -355,19 +355,13 @@ const FIXED_DETAIL: Partial<Record<RequirementId, string>> = {
   "git-credentials": "Signs Git and the GitHub CLI in to github.ibm.com.",
 }
 
-/**
- * Fixes that still block environments until the user logs in again stay a
- * warning, as in the real backend (Linux docker group).
- */
+/** What an item shows after its fix, as in the real backend. */
 function afterFix(
   platform: MockPlatform,
   req: RequirementStatus,
 ): Pick<RequirementStatus, "state" | "detail"> {
   if (platform === "linux" && req.id === "container-engine") {
-    return {
-      state: "warn",
-      detail: "Added to the docker group. Log out and back in once to finish.",
-    }
+    return { state: "ok", detail: "Podman is ready." }
   }
   return {
     state: "ok",

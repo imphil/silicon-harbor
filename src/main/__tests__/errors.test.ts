@@ -83,6 +83,16 @@ describe("error catalog", () => {
     if (!c.cancelled) expect(c.error.action).toBe("open-settings")
   })
 
+  it("recognises an unreachable Podman", () => {
+    const c = classifyFailure({
+      code: "UNKNOWN",
+      message:
+        "Cannot connect to Podman. Please verify your connection to the Linux system using `podman system connection list`, or try `podman machine init` and `podman machine start` to manage a new Linux VM",
+    })
+    expect(code(c)).toBe("engine-unreachable")
+    if (!c.cancelled) expect(c.error.action).toBe("open-settings")
+  })
+
   it("finds the socket-path problem in the stderr log lines", () => {
     expect(code(classifyFixture("x-agent-socket-path-too-long-logs"))).toBe(
       "socket-path-too-long",

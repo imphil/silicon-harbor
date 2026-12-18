@@ -202,6 +202,28 @@ describe("EnvironmentService", () => {
     ])
   })
 
+  it("uses the podman provider when told to (Linux)", async () => {
+    const script = baseScript()
+      .set("provider list", inline("{}"))
+      .set("provider add", "provider-add-docker")
+      .set("provider init", "provider-init-docker")
+      .set("workspace up", "a-up-submit")
+      .set("workspace task logs", "b-task-logs-follow")
+      .set("workspace status", "e2-status-running")
+    const { cli, service, env, until } = setup(script, { provider: "podman" })
+    const { id } = await service.create({ repoUrl: REPO, name: "try-python" })
+    await until(() => env(id)?.operation === undefined, "finish")
+    const provider = cli.calls
+      .filter((c) => c[0] === "provider")
+      .map((c) => c.slice(0, 3).join(" "))
+    expect(provider).toEqual([
+      "provider list",
+      "provider add podman",
+      "provider init podman",
+      "provider use podman",
+    ])
+  })
+
   it("keeps a failed clone as a placeholder with a Git sign-in error", async () => {
     const script = baseScript()
       .set("workspace up", "i1-clone-fail-submit")

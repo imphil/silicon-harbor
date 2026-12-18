@@ -5,7 +5,7 @@ development environments, each with its state. Nothing is installed or changed u
 a button.
 
 - The button next to an item fixes just that item; it says what it does: **Install**, **Start**,
-  **Update**, **Sign in**, **Switch to dockerd**, **Add me to the group**. **Fix all** does every
+  **Update**, **Sign in**, **Switch to dockerd**, **Set up**. **Fix all** does every
   item that can be fixed. Steps that need administrator rights ask with your system's usual
   password or permission prompt.
 - **Continue** takes you to your environments once everything is ready. **Skip for now** goes
@@ -16,17 +16,16 @@ every time the app starts.
 
 ## What is checked
 
-| Item                            | macOS                                                                    | Windows                                  | Fedora                                                        |
-| ------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------- | ------------------------------------------------------------- |
-| **Container engine**            | Rancher Desktop, set to the `dockerd (moby)` engine                      | Rancher Desktop, set to `dockerd (moby)` | Docker Engine (`moby-engine`), with you in the `docker` group |
-| **WSL 2**                       | –                                                                        | Needed by Rancher Desktop                | –                                                             |
-| **XQuartz**                     | For graphical tools in environments                                      | –                                        | –                                                             |
-| **IBM Cloud credential helper** | `docker-credential-icr`, used by Docker for container images on `icr.io` | same                                     | same                                                          |
-| **Git and GitHub CLI**          | Git and `gh`, signed in to github.ibm.com and used by Git                | same                                     | same                                                          |
-| **IDE**                         | IBM Bob, VS Code or VSCodium                                             | same                                     | same                                                          |
+| Item                            | macOS                                                          | Windows                                  | Fedora                                                                                                                 |
+| ------------------------------- | -------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **Container engine**            | Rancher Desktop, set to the `dockerd (moby)` engine            | Rancher Desktop, set to `dockerd (moby)` | Podman, with your user set up for containers that run without administrator rights, and kept running after you log out |
+| **WSL 2**                       | –                                                              | Needed by Rancher Desktop                | –                                                                                                                      |
+| **XQuartz**                     | For graphical tools in environments                            | –                                        | –                                                                                                                      |
+| **IBM Cloud credential helper** | `docker-credential-icr`, used for container images on `icr.io` | same                                     | same                                                                                                                   |
+| **Git and GitHub CLI**          | Git and `gh`, signed in to github.ibm.com and used by Git      | same                                     | same                                                                                                                   |
+| **IDE**                         | IBM Bob, VS Code or VSCodium                                   | same                                     | same                                                                                                                   |
 
-Some fixes finish only after you log out and back in (XQuartz, the `docker` group on Fedora) or
-restart Windows (WSL 2). Silicon Harbor remembers that and says so until it sees the change.
+Some fixes finish only after you log out and back in (XQuartz) or restart Windows (WSL 2). Silicon Harbor remembers that and says so until it sees the change.
 
 If Rancher Desktop is installed but not running, Silicon Harbor starts it for you.
 

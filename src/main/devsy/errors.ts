@@ -75,11 +75,13 @@ const RULES: Rule[] = [
         /is the docker daemon running/i,
         /error during connect/i,
         /docker cli is installed, but the selected/i,
+        /cannot connect to podman/i,
+        /unable to connect to podman socket/i,
       ),
     build: () => ({
       title: "The container engine is not running",
       message:
-        "Silicon Harbor could not reach the container engine. Start Rancher Desktop (or Docker on Fedora) and try again.",
+        "Silicon Harbor could not reach the container engine. Check it under This computer in Settings, then try again.",
       action: "open-settings",
     }),
     step: "check",

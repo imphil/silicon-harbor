@@ -10,19 +10,19 @@ Harbor sets up itself. This page records the decisions, the reasons and what we 
 
 ## Decisions
 
-| Topic                            | Decision                                                                                                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Engine                           | Podman on all platforms                                                                                                                                       |
-| Windows and macOS                | `podman machine`, created and checked by Silicon Harbor (option C below); Podman Desktop optional                                                             |
-| Linux                            | Podman directly on the host, no VM (option E not taken for now)                                                                                               |
-| Rootless or rootful              | Rootless everywhere: laptops, machines and the compute grid use the same UID model                                                                            |
-| Checkpoints                      | Filesystem snapshots, no process checkpoints (CRIU). See [Snapshots](#snapshots-instead-of-process-checkpoints)                                               |
-| Source tree on Linux             | Stays a bind mount, so it can be used from the host. Volumes only on Windows and macOS, against slow file sharing. Revisit if bind mounts cause too much trouble |
-| Storage                          | fuse-overlayfs instead of the kernel overlay; write-heavy folders (home caches, `/tmp`) outside the container's own layer. See [measurements](#measurements-kernel-overlay-and-fuse-overlayfs) |
-| OCI runtime                      | crun everywhere, set explicitly in our Podman settings (some distributions ship runc as the default; we had trouble with runc before)                |
-| Podman machine on quit           | Keeps running when Silicon Harbor quits (a tray icon may come later)                                                                                          |
-| Older Silicon Harbor versions    | No backwards compatibility, no migration of existing environments                                                                                             |
-| Compute grid                     | Remote environments on the grid run on its rootless Podman. A custom provider starts them over SSH until a management API exists                            |
+| Topic                         | Decision                                                                                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engine                        | Podman on all platforms                                                                                                                                                                        |
+| Windows and macOS             | `podman machine`, created and checked by Silicon Harbor (option C below); Podman Desktop optional                                                                                              |
+| Linux                         | Podman directly on the host, no VM (option E not taken for now)                                                                                                                                |
+| Rootless or rootful           | Rootless everywhere: laptops, machines and the compute grid use the same UID model                                                                                                             |
+| Checkpoints                   | Filesystem snapshots, no process checkpoints (CRIU). See [Snapshots](#snapshots-instead-of-process-checkpoints)                                                                                |
+| Source tree on Linux          | Stays a bind mount, so it can be used from the host. Volumes only on Windows and macOS, against slow file sharing. Revisit if bind mounts cause too much trouble                               |
+| Storage                       | fuse-overlayfs instead of the kernel overlay; write-heavy folders (home caches, `/tmp`) outside the container's own layer. See [measurements](#measurements-kernel-overlay-and-fuse-overlayfs) |
+| OCI runtime                   | crun everywhere, set explicitly in our Podman settings (some distributions ship runc as the default; we had trouble with runc before)                                                          |
+| Podman machine on quit        | Keeps running when Silicon Harbor quits (a tray icon may come later)                                                                                                                           |
+| Older Silicon Harbor versions | No backwards compatibility, no migration of existing environments                                                                                                                              |
+| Compute grid                  | Remote environments on the grid run on its rootless Podman. A custom provider starts them over SSH until a management API exists                                                               |
 
 ## Why
 
@@ -91,6 +91,9 @@ their own.
   - The requirement checks cover Podman's version, crun, subuid/subgid entries (a one-time
     elevated fix for users from the corporate directory) and linger.
   - No group and no daemon.
+  - A container store of Silicon Harbor's own, with fuse-overlayfs, so the user's default store
+    (and Fedora's Toolbx containers in it) is never reset. See
+    [requirements.md](requirements.md#podman-settings-linux).
 - **Devsy:** uses its `podman` provider with an absolute `PODMAN_PATH`. On Windows and macOS,
   `CONTAINER_CONNECTION` points it to our machine.
 - **Side by side with other tools:** Rancher Desktop, Docker and the user's own Podman machines are
@@ -163,27 +166,27 @@ Measured in December 2026 on one Linux laptop:
 - **Method:** start times were measured once per variant. The file-access figures are averages of
   three runs, alternating between the two storage variants.
 
-| Start and disk | Kernel overlay | fuse-overlayfs |
-| --- | --- | --- |
-| First start with keep-id | 9.3 s | 0.6 s |
-| Further starts | 0.3–0.45 s | 0.6–0.7 s |
-| Disk after the first keep-id start | doubled (922 → 1829 MB) | unchanged |
-| After a rebuild with one small change | another 9.4 s and +900 MB | no cost |
+| Start and disk                        | Kernel overlay            | fuse-overlayfs |
+| ------------------------------------- | ------------------------- | -------------- |
+| First start with keep-id              | 9.3 s                     | 0.6 s          |
+| Further starts                        | 0.3–0.45 s                | 0.6–0.7 s      |
+| Disk after the first keep-id start    | doubled (922 → 1829 MB)   | unchanged      |
+| After a rebuild with one small change | another 9.4 s and +900 MB | no cost        |
 
 Podman maps the whole image, not individual layers. With the kernel overlay, every new or rebuilt
 image costs about 10 s per GB (on ext4) and the same amount of disk again, until old images are
 removed.
 
-| File access in the container | Kernel overlay | fuse-overlayfs | Difference |
-| --- | --- | --- | --- |
-| Reading all of `/usr`, already cached | 0.25 s | 1.6 s | about 6× slower |
-| Compiling C++ 10 times | 17.9 s | 19.3 s | +8% |
-| Python imports 20 times | 1.53 s | 1.89 s | +24% |
-| `java -version`, `rpm -qa`, stat of the root filesystem | – | – | no clear difference |
-| 20,000 small files in the container's own layer | 1.1 s | 6.3 s | about 5.7× slower |
-| 20,000 small files in a bind mount | 0.9 s | 1.4 s | +50%, unexplained (these don't go through FUSE) |
-| 1 GB written to the container's own layer | 2.6 s | 3.4 s | about +30%, noisy |
-| 1 GB written to a bind mount | 1.1 s | 1.3 s | noise |
+| File access in the container                            | Kernel overlay | fuse-overlayfs | Difference                                      |
+| ------------------------------------------------------- | -------------- | -------------- | ----------------------------------------------- |
+| Reading all of `/usr`, already cached                   | 0.25 s         | 1.6 s          | about 6× slower                                 |
+| Compiling C++ 10 times                                  | 17.9 s         | 19.3 s         | +8%                                             |
+| Python imports 20 times                                 | 1.53 s         | 1.89 s         | +24%                                            |
+| `java -version`, `rpm -qa`, stat of the root filesystem | –              | –              | no clear difference                             |
+| 20,000 small files in the container's own layer         | 1.1 s          | 6.3 s          | about 5.7× slower                               |
+| 20,000 small files in a bind mount                      | 0.9 s          | 1.4 s          | +50%, unexplained (these don't go through FUSE) |
+| 1 GB written to the container's own layer               | 2.6 s          | 3.4 s          | about +30%, noisy                               |
+| 1 GB written to a bind mount                            | 1.1 s          | 1.3 s          | noise                                           |
 
 **Decision:** fuse-overlayfs.
 
@@ -245,8 +248,9 @@ removed.
     the `/run/secrets` tmpfs and recreates the dev container on every `up` with secrets. Docker
     uses `HostConfig.Tmpfs` too, for `--tmpfs` mounts, so Devsy reads both fields for either
     engine.
-  - Devsy adds keep-id when the *local* user isn't root (`os.Getuid() != 0`). It should decide by
-    whether the engine is rootless.
+  - Devsy adds keep-id when the _local_ user isn't root (`os.Getuid() != 0`). This only mattered
+    for rootful machines; with rootless everywhere it gives the right answer on every platform, so
+    it stays.
   - Devsy's preflight starts the default machine, not the one of the active connection.
   - The bootstrap container for clone-into-volume ships the `docker` CLI and mounts
     `/var/run/docker.sock`. It needs `podman-remote` and the engine's socket path.
@@ -291,12 +295,11 @@ Both run on the Windows hypervisor and boot a VM with its own kernel.
   with VZ, Podman `applehv`. Lima can also save translated binaries (Rosetta AOT caching).
 - **Open-source alternatives**, registered the same way in the VM's kernel:
 
-  | Translator | License | Notes | Reported speed |
-  | --- | --- | --- | --- |
-  | QEMU user mode | GPL | Mature, supports AVX2 | Roughly 2–5× slower than native |
-  | FEX-Emu | MIT | Used by Valve and Fedora Asahi | Reports from 13% to about 35% slower than native |
-  | Box64 | MIT | Passes common library calls (libc, libstdc++, …) to the native arm64 versions | 27–53% of native on 7-Zip and dav1d (2022) |
-
+  | Translator     | License | Notes                                                                         | Reported speed                                   |
+  | -------------- | ------- | ----------------------------------------------------------------------------- | ------------------------------------------------ |
+  | QEMU user mode | GPL     | Mature, supports AVX2                                                         | Roughly 2–5× slower than native                  |
+  | FEX-Emu        | MIT     | Used by Valve and Fedora Asahi                                                | Reports from 13% to about 35% slower than native |
+  | Box64          | MIT     | Passes common library calls (libc, libstdc++, …) to the native arm64 versions | 27–53% of native on 7-Zip and dav1d (2022)       |
   - FEX uses Apple Silicon's hardware x86 memory ordering where the kernel offers it. Whether it
     gets that inside a VZ VM is unknown.
   - Box64's library pass-through could simplify mixed containers.
@@ -332,14 +335,14 @@ Use cases:
 
 **What a snapshot contains:**
 
-| Part | Where it lives | Captured by |
-| --- | --- | --- |
-| Container image | Registry | Referenced, not copied |
-| Changes to the container's filesystem | The container's writable layer | `podman commit` (pauses briefly, makes an image layer) |
-| Source tree | Volume (Windows/macOS) or bind mount (Linux) | `podman volume export`, or a tar of the host folder |
-| Configuration | devcontainer.json, origin | Metadata |
-| Running processes | Memory, open files, connections | Only CRIU; not captured |
-| Credentials | Sidecar, `/run/secrets` | Never captured; the container is credential-free |
+| Part                                  | Where it lives                               | Captured by                                            |
+| ------------------------------------- | -------------------------------------------- | ------------------------------------------------------ |
+| Container image                       | Registry                                     | Referenced, not copied                                 |
+| Changes to the container's filesystem | The container's writable layer               | `podman commit` (pauses briefly, makes an image layer) |
+| Source tree                           | Volume (Windows/macOS) or bind mount (Linux) | `podman volume export`, or a tar of the host folder    |
+| Configuration                         | devcontainer.json, origin                    | Metadata                                               |
+| Running processes                     | Memory, open files, connections              | Only CRIU; not captured                                |
+| Credentials                           | Sidecar, `/run/secrets`                      | Never captured; the container is credential-free       |
 
 **Why filesystem only:**
 
@@ -371,15 +374,15 @@ Use cases:
 
 ## Options considered
 
-| | A Rancher Desktop | B Podman Desktop | C podman machine (chosen) | D Lima |
-| --- | --- | --- | --- | --- |
-| Podman | no | yes | yes | yes |
-| One setup on all platforms | no | partly | yes | yes, Windows weak |
-| Own kernel on Windows | no (WSL) | if Hyper-V is picked | yes (Hyper-V) | experimental (`hcs`) |
-| Users can't misconfigure | no | no | yes (own machine, checked) | yes |
-| x86 on Apple Silicon | Rosetta | default without Rosetta | Rosetta, switched on | Rosetta, AOT cache, FEX possible |
-| Intel Macs after June 2027 | yes | no | no | yes |
-| Our effort | small (exists) | small, but fighting defaults | small | medium |
+|                            | A Rancher Desktop | B Podman Desktop             | C podman machine (chosen)  | D Lima                           |
+| -------------------------- | ----------------- | ---------------------------- | -------------------------- | -------------------------------- |
+| Podman                     | no                | yes                          | yes                        | yes                              |
+| One setup on all platforms | no                | partly                       | yes                        | yes, Windows weak                |
+| Own kernel on Windows      | no (WSL)          | if Hyper-V is picked         | yes (Hyper-V)              | experimental (`hcs`)             |
+| Users can't misconfigure   | no                | no                           | yes (own machine, checked) | yes                              |
+| x86 on Apple Silicon       | Rosetta           | default without Rosetta      | Rosetta, switched on       | Rosetta, AOT cache, FEX possible |
+| Intel Macs after June 2027 | yes               | no                           | no                         | yes                              |
+| Our effort                 | small (exists)    | small, but fighting defaults | small                      | medium                           |
 
 - **A. Stay on Rancher Desktop:**
   - Reliable, supports Intel Macs.
@@ -476,6 +479,26 @@ Use cases:
 
 **Mixed containers:** prototype an arm AlmaLinux 8 image with an x86 library tree and `patchelf`,
 and a Box64 variant.
+
+## Implementation
+
+- **Devsy fork, phase 1** (branch `podman`, local, December 2026):
+  - the credential sidecar for every local provider with the docker driver, `podman` included,
+    with the provider's engine settings;
+  - the engine query, the proxy's tmpfs and the mount lookup in forms Docker and Podman both
+    accept;
+  - under rootless Podman (`host.security.rootless` from the same query), the holder starts with
+    keep-id and every container that joins it shares its user and UTS namespaces;
+  - the preflight starts the machine of `CONTAINER_CONNECTION`, never another one;
+  - the linger warning only on Linux hosts;
+  - an unreachable Podman gets the `docker_daemon_unreachable` code.
+
+  The sidecar e2e test passes against rootless Podman (`podman` provider, crun) and Docker. Still
+  open: clone-into-volume with Podman (the bootstrap container), needed on Windows and macOS only.
+- **Silicon Harbor, Linux:** the container engine requirement checks and sets up rootless Podman
+  (packages, version, crun, subordinate IDs, linger); Devsy uses the `podman` provider with
+  Silicon Harbor's own Podman settings; the `.rpm` depends on podman, crun and fuse-overlayfs. With Devsy `v1.27.1-phw.15-rc2`, the integration test creates, stops, restarts and deletes
+  an environment through rootless Podman this way.
 
 ## Sources
 

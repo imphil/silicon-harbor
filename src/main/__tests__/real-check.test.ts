@@ -9,6 +9,7 @@ import { homedir, tmpdir, uptime, userInfo } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { executableSearchPath } from "../devsy/env"
+import { writeLinuxPodmanSettings } from "../engine/podman"
 import { loadManifest } from "../installers/manifest"
 import { NodeHost } from "../requirements/host"
 import { RequirementService } from "../requirements/service"
@@ -16,13 +17,23 @@ import { RequirementService } from "../requirements/service"
 describe.skipIf(!process.env.SH_REAL_CHECK)("real requirement checks", () => {
   it("checks this machine without changing it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sh-realcheck-"))
+    // Silicon Harbor's Podman settings and store (Linux), written as the app
+    // does on start, but in the temporary folder unless given.
+    const env = {
+      ...process.env,
+      SH_DEVSY_HOME: process.env.SH_DEVSY_HOME ?? join(dir, "devsy"),
+      XDG_DATA_HOME: process.env.SH_REAL_CHECK_DATA ?? join(dir, "data"),
+    }
+    const userName = userInfo().username
+    if (process.platform === "linux")
+      writeLinuxPodmanSettings({ homeDir: homedir(), env, userName })
     try {
       const service = new RequirementService({
         host: new NodeHost({
           homeDir: homedir(),
-          userName: userInfo().username,
+          userName,
           env: {
-            ...process.env,
+            ...env,
             PATH: executableSearchPath(
               process.env.PATH ?? "",
               process.platform,

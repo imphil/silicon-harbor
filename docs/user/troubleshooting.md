@@ -5,7 +5,7 @@ and what to do. **Retry** at the top tries again. The **Log** tab has the full o
 
 | Message                                            | What to do                                                                                                                 |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| The container engine is not running                | Start Rancher Desktop (or Docker on Fedora), or use **Settings › This computer**, then retry.                              |
+| The container engine is not running                | Use **Settings › This computer** to check and start it, then retry.                                                        |
 | Your sign-in to IBM Container Registry has expired | Sign in to IBM Cloud again (**Settings › Credentials**), then retry.                                                       |
 | The environment image could not be downloaded      | You have no access to the image named in the repository's `devcontainer.json`. Check your registry access, then retry.     |
 | The environment image does not exist               | The repository's environment definition names an image that cannot be found. Tell the repository's maintainers.            |

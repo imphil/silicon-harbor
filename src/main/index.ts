@@ -35,7 +35,8 @@ import {
 } from "./devsy/env.js"
 import { CliRunner } from "./devsy/runner.js"
 import { devsyBinaryPath } from "./devsy-path.js"
-import { EnvironmentService } from "./environments.js"
+import { writeLinuxPodmanSettings } from "./engine/podman.js"
+import { type EngineProvider, EnvironmentService } from "./environments.js"
 import { loadManifest } from "./installers/manifest.js"
 import { registerIpc } from "./ipc.js"
 import { LogStore } from "./log-store.js"
@@ -66,6 +67,15 @@ function broadcast(channel: string, payload: unknown): void {
 function startBackend(): void {
   const devsyHome = defaultDevsyHome(process.platform, homedir(), process.env)
   mkdirSync(devsyHome, { recursive: true })
+  // Linux: Silicon Harbor's own Podman store and settings (engine/podman.ts).
+  const engineEnv =
+    process.platform === "linux"
+      ? writeLinuxPodmanSettings({
+          homeDir: homedir(),
+          env: process.env,
+          userName: currentUserName(),
+        })
+      : {}
   // Our own tools (docker-credential-icr). On the user's PATH (their own
   // `docker pull icr.io/…` needs the helper too) and, because GUI apps and
   // a PATH changed at runtime don't see it, explicitly on the Devsy CLI's.
@@ -80,6 +90,7 @@ function startBackend(): void {
       homeDir: homedir(),
       devsyHome,
       extraPathDirs: [binDir],
+      extra: engineEnv,
     }),
   })
   const client = new DevsyClient(runner)
@@ -161,6 +172,7 @@ function startBackend(): void {
     // Docker runs in a VM on macOS and Windows; a bind-mounted source is
     // slow there. On Linux the host folder is native and stays visible.
     cloneIntoVolume: cloneIntoVolumeFor(process.platform),
+    provider: providerFor(process.platform),
     upCredentials: (id) => credentials.upCredentials(id),
     sidecar: (id) => sidecars.state(id),
     onDeleted: (id) => void credentials.environmentDeleted(id),
@@ -233,6 +245,11 @@ const REQUIREMENTS_RECHECK_MS = 60 * 60_000
 
 function cloneIntoVolumeFor(platform: NodeJS.Platform): boolean {
   return platform === "darwin" || platform === "win32"
+}
+
+/** Devsy's provider: rootless Podman on Linux, Rancher Desktop's Docker elsewhere. */
+function providerFor(platform: NodeJS.Platform): EngineProvider {
+  return platform === "linux" ? "podman" : "docker"
 }
 
 function currentUserName(): string {

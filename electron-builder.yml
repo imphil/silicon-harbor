@@ -68,8 +68,13 @@ linux:
 
 rpm:
   # The bundled Devsy binary is a static Go binary; Electron's runtime deps
-  # are the usual GTK/NSS set that Fedora workstations already have.
+  # are the usual GTK/NSS set that Fedora workstations already have. The
+  # container engine is rootless Podman with crun and fuse-overlayfs
+  # (docs/developer/container-engine-decision.md).
   depends:
+    - podman
+    - crun
+    - fuse-overlayfs
     - gtk3
     - libnotify
     - nss

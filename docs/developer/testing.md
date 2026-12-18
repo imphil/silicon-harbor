@@ -31,3 +31,11 @@ Docker. Rules that keep such a run from touching your own setup:
   `--clone-into-volume`.
 - Record `docker ps -aq`, `docker volume ls -q` and `docker images -q` before, and remove what is new
   afterwards.
+- With Podman (Linux), also use a throwaway store: `CONTAINERS_STORAGE_CONF` pointing to a
+  `storage.conf` of your own (graphroot and runroot in temporary folders), and
+  `CONTAINERS_CONF_OVERRIDE` with `runtime = "crun"`. Remove it afterwards with
+  `podman system reset -f` under the same variables; a leftover fuse-overlayfs mount needs
+  `podman unshare umount <graphroot>/overlay` first.
+- `integration.test.ts` and `sidecar-e2e.test.ts` run against either engine:
+  `SH_E2E_ENGINE=podman` uses Devsy's `podman` provider; the integration test also uses Silicon
+  Harbor's Podman settings with a throwaway store, as the app does on Linux.

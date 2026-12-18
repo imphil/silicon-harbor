@@ -34,6 +34,9 @@ import type {
 } from "./devsy/schemas"
 import type { LogStore } from "./log-store"
 
+/** Devsy's providers for the container engine (docs/developer/container-engine-decision.md). */
+export type EngineProvider = "docker" | "podman"
+
 export interface EnvironmentServiceOptions {
   client: DevsyClient
   logs: LogStore
@@ -51,6 +54,8 @@ export interface EnvironmentServiceOptions {
    * host folder (macOS/Windows: avoids the slow host↔VM file sharing).
    */
   cloneIntoVolume?: boolean
+  /** Devsy's provider for the container engine (default "docker"). */
+  provider?: EngineProvider
   /**
    * Credentials for every `up` of an environment (create, start, rebuild,
    * quiet): `--secret` specs and its credential sidecar's configuration
@@ -732,12 +737,13 @@ export class EnvironmentService {
   private ensureProvider(): Promise<void> {
     this.providerReady ??= (async () => {
       const client = this.opts.client
+      const provider = this.opts.provider ?? "docker"
       const names = await client.providerNames()
-      if (!names.includes("docker")) {
-        await client.addProvider("docker")
-        await client.initProvider("docker")
+      if (!names.includes(provider)) {
+        await client.addProvider(provider)
+        await client.initProvider(provider)
       }
-      await client.useProvider("docker")
+      await client.useProvider(provider)
       // No forwarding of the host's credentials into environments: it would
       // put real tokens back into them. The credential sidecars bring the
       // tokens (docs/developer/credentials.md).

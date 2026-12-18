@@ -1,4 +1,4 @@
-import { linuxDocker, rancherDesktop } from "./container-engine"
+import { linuxPodman, rancherDesktop } from "./container-engine"
 import { credentialHelper } from "./credential-helper"
 import { gitCredentials } from "./git-credentials"
 import { ide } from "./ide"
@@ -15,6 +15,6 @@ export function requirementsFor(platform: NodeJS.Platform): Requirement[] {
       return [wsl, rancherDesktop, credentialHelper, gitCredentials, ide]
     default:
       // Linux (Fedora is the supported distribution).
-      return [linuxDocker, credentialHelper, gitCredentials, ide]
+      return [linuxPodman, credentialHelper, gitCredentials, ide]
   }
 }

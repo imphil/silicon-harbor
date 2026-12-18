@@ -13,7 +13,7 @@
 │   diagnostics, settings-store, log-store, terminal            │
 └───────────────────────────────────────────────────────────────┘
           │ spawn                         │ spawn
-     devsy CLI (bundled)          docker / rdctl / git / gh / wsl / dnf …
+     devsy CLI (bundled)          podman / docker / rdctl / git / gh / wsl / dnf …
 ```
 
 - **The main process owns everything privileged.** The renderer runs with context isolation and no
@@ -50,7 +50,7 @@ First run: "This computer" full-screen, no top bar, with "Continue" → Environm
   status, and never blocks.
 - "Open in <IDE>" on a running row opens the IDE directly; the environment page is for progress,
   problems and details.
-- Closing the window quits the UI; environments keep running (Devsy and Docker own them).
+- Closing the window quits the UI; environments keep running (Devsy and the container engine own them).
 
 ## Where to read on
 
