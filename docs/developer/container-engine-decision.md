@@ -19,6 +19,7 @@ Harbor sets up itself. This page records the decisions, the reasons and what we 
 | Checkpoints                      | Filesystem snapshots, no process checkpoints (CRIU). See [Snapshots](#snapshots-instead-of-process-checkpoints)                                               |
 | Source tree on Linux             | Stays a bind mount, so it can be used from the host. Volumes only on Windows and macOS, against slow file sharing. Revisit if bind mounts cause too much trouble |
 | Storage                          | fuse-overlayfs instead of the kernel overlay; write-heavy folders (home caches, `/tmp`) outside the container's own layer. See [measurements](#measurements-kernel-overlay-and-fuse-overlayfs) |
+| OCI runtime                      | crun everywhere, set explicitly in our Podman settings (some distributions ship runc as the default; we had trouble with runc before)                |
 | Podman machine on quit           | Keeps running when Silicon Harbor quits (a tray icon may come later)                                                                                          |
 | Older Silicon Harbor versions    | No backwards compatibility, no migration of existing environments                                                                                             |
 | Compute grid                     | Remote environments on the grid run on its rootless Podman. A custom provider starts them over SSH until a management API exists                            |
@@ -87,8 +88,8 @@ their own.
   never deletes the machine without asking, because the environments' volumes live in it.
 - **Linux:**
   - Rootless Podman on the host.
-  - The requirement checks cover Podman's version, subuid/subgid entries (a one-time elevated fix
-    for users from the corporate directory) and linger.
+  - The requirement checks cover Podman's version, crun, subuid/subgid entries (a one-time
+    elevated fix for users from the corporate directory) and linger.
   - No group and no daemon.
 - **Devsy:** uses its `podman` provider with an absolute `PODMAN_PATH`. On Windows and macOS,
   `CONTAINER_CONNECTION` points it to our machine.
@@ -217,14 +218,33 @@ removed.
   starts `podman machine` or `podman.socket`.
 - **The `docker` CLI pointed at Podman's socket does not work:** Devsy treats it as Docker, and
   builds need BuildKit, which Podman's API does not offer.
-- **Fixes needed in our fork:**
+- **Fixes needed in our fork** (marked ✔ where the Linux spike confirmed them; the spike patches
+  are on the fork's local branch `podman-spike`):
   - The credential sidecar, clone-into-volume and the bootstrap container only work with a
-    provider named `docker`. They should check the driver instead.
-  - The sidecar's commands need Podman variants:
-    - the architecture query (`version {{.Server.Arch}}`);
-    - image names with a `localhost/` prefix;
-    - `--tmpfs …:uid=`;
+    provider named `docker`. They should check the driver instead. ✔ (the spike used the `docker`
+    provider with `DOCKER_PATH=podman`)
+  - Where Docker and Podman differ, the fork uses a form both accept, and branches on the engine
+    only where none exists:
+    - the architecture query: Podman's `version` has no `Server.Arch`. `info --format '{{json .}}'`
+      works on both: Docker answers `Architecture`, Podman `host.arch` ✔;
+    - Podman doesn't know `--tmpfs …:uid=101,gid=101`, Docker doesn't know `U`.
+      `--tmpfs /run/credential-proxy:mode=1777` works on both. Only uid 101 runs in the proxy
+      container and writes with `umask 077`, so its files are 0600 regardless ✔;
+    - image names with a `localhost/` prefix: not a problem in the spike;
     - error texts.
+  - **Rootless, the holder, the proxy and the dev container must share one user namespace** ✔.
+    A keep-id container that joins another container's network namespace can't mount `/sys`
+    ("operation not permitted" with runc). The holder starts with keep-id; proxy, redirect and dev
+    container join it with `--userns container:<holder>`. Podman's pods would do the same.
+  - **The dev container must also join the holder's UTS namespace** (`--uts container:<holder>`) ✔.
+    Docker shares the host name with `--network container:`, Podman doesn't.
+  - Docker rejects both `container:` forms. It doesn't need them: rootful Docker gives containers
+    no user namespace of their own. So these two go into Devsy's existing keep-id path for
+    Podman.
+  - **Podman lists tmpfs mounts only in `HostConfig.Tmpfs`, not in `Mounts`** ✔. Devsy then misses
+    the `/run/secrets` tmpfs and recreates the dev container on every `up` with secrets. Docker
+    uses `HostConfig.Tmpfs` too, for `--tmpfs` mounts, so Devsy reads both fields for either
+    engine.
   - Devsy adds keep-id when the *local* user isn't root (`os.Getuid() != 0`). It should decide by
     whether the engine is rootless.
   - Devsy's preflight starts the default machine, not the one of the active connection.
@@ -388,21 +408,63 @@ Use cases:
 
 ## Spike
 
-**On Linux (here):** rootless Podman, in a separate test user or a Fedora container.
+**On Linux: done (December 2026).**
 
-- Done: start delay and file access with the kernel overlay and fuse-overlayfs (see
-  [measurements](#measurements-kernel-overlay-and-fuse-overlayfs)).
-- Our real dev container (a few GB) with fuse-overlayfs, with `/home` and the caches in volumes as
-  its `devcontainer.json` sets them up: a typical build and test run.
-- On a Fedora machine (btrfs): repeat the measurements, to see whether reflinks make the kernel
-  overlay's copy cheap enough to reconsider.
-- Bind mounts with keep-id: ownership of files written by the container user and by setup steps
-  running as root.
-- Our credential sidecar and clone-into-volume with `PODMAN_PATH`, rootless: the iptables redirect
-  in the container's network namespace.
-- Builds of our own and a few team Dockerfiles with Buildah.
-- `credHelpers` from `~/.docker/config.json` for image pulls.
-- A filesystem snapshot (commit plus source tree) and opening it as a new environment.
+- **Setup:**
+  - Devsy built from `main-fork`, rootless Podman 6.2.1 with runc and fuse-overlayfs, openSUSE
+    Tumbleweed.
+  - Devsy's home and Podman's storage were isolated.
+  - A stand-in for the teams' dev containers: AlmaLinux 8, a user with sudo, `/home` and a cache in
+    named volumes, a setup step writing files as the user and as root.
+- **Start delay and file access:** see [measurements](#measurements-kernel-overlay-and-fuse-overlayfs).
+- **`workspace up` with the `podman` provider works unchanged.**
+  - First `up` including the image build: 1 min 34 s. A stopped environment starts in 2.9 s.
+    With crun: 1 min 29 s (including the base container image download), 1.9 s for a stopped
+    environment, 1.5 s for an `up` without changes, which keeps the container.
+  - keep-id is active: files written by the container user, and files from the host, have the
+    right owner on both sides. The volumes for `/home` and the cache too.
+  - Files written as root in the container belong to the first subuid (100000) on the host. With
+    Docker they belong to root. Either way the user can delete them but not edit them;
+    `podman unshare chown` fixes the owner without sudo.
+  - Each container gets Podman's default limit of 2048 processes.
+- **Builds with Buildah** handled the BuildKit syntax in the stand-in's Dockerfile:
+  `# syntax=docker/dockerfile:1`, `RUN --mount=type=cache` and a heredoc.
+- **Credential sidecar:** the e2e test (`sidecar-e2e.test.ts`) can now run against Podman with
+  `SH_E2E_ENGINE=podman`.
+  - With the spike patches all 8 tests pass rootless: placeholders only, the iptables redirect and
+    token swap, renewals, a restarted sidecar, the quiet `up` that keeps the container, and deletion.
+  - Against Docker they still pass too, and Devsy's own unit tests pass.
+  - The patches are listed under [Devsy and Silicon Harbor with Podman](#devsy-and-silicon-harbor-with-podman).
+- **`credHelpers`:** Podman calls credential helpers from a Docker config, via `DOCKER_CONFIG` as
+  well as via `REGISTRY_AUTH_FILE`. Silicon Harbor's `icr.io` entry keeps working.
+- **crun** (1.31, set with `CONTAINERS_CONF_OVERRIDE`, as Silicon Harbor will do): the `up` run
+  and the sidecar test repeated with the common-syntax patches. All 8 sidecar tests pass, keep-id
+  ownership is unchanged, and each container reports `crun` as its runtime. The snapshot was
+  only tested with runc.
+- **Filesystem snapshot:**
+  - `podman commit` plus an export of the `/home` volume and the source tree (taken from inside
+    the container, with the container's owners).
+  - Opening it as a new environment took 3.1 s. Packages installed at runtime, home, cache and
+    uncommitted changes were all there.
+  - `podman commit` takes too much:
+    - dnf's package metadata (279 MB of a 482 MB layer);
+    - the copied RPM database;
+    - Devsy's runtime files (`/var/devsy`, an SSH agent socket under `/tmp/devsy-0`).
+
+    The snapshot feature should build its layer from `podman diff` with exclusions instead.
+  - The `/home` export contains `.bash_history` and `.ssh`, so it needs filtering.
+  - `devcontainer.json` files with fixed volume names (`source=…-home`) make two environments from
+    one repository share their `/home`. Volume names should include `${devcontainerId}`.
+- **Not tested on Linux:**
+  - Clone-into-volume (used only on Windows and macOS; its bootstrap container mounts
+    `/var/run/docker.sock`, which rootless Podman doesn't have).
+  - A host user ID other than 1000, as with corporate logins.
+
+**Still open on Linux:**
+
+- Our real dev container (a few GB) with its real `devcontainer.json`: a typical build and test
+  run.
+- On a Fedora machine (btrfs): repeat the measurements and the sidecar test.
 
 **On a Tahoe Mac and a Windows 11 computer (later):**
 

@@ -70,8 +70,11 @@ const HOOK = resolve(
 )
 const MINUTE = 60
 
+/** SH_E2E_ENGINE=podman: rootless Podman through the docker provider (DOCKER_PATH). */
+const ENGINE = process.env.SH_E2E_ENGINE ?? "docker"
+
 function docker(...args: string[]): string {
-  return execFileSync("docker", args, { encoding: "utf8" }).trim()
+  return execFileSync(ENGINE, args, { encoding: "utf8" }).trim()
 }
 
 function quiet(fn: () => unknown): void {
@@ -124,7 +127,7 @@ describe.skipIf(!enabled)(
 
     function inEnv(command: string): string {
       return execFileSync(
-        "docker",
+        ENGINE,
         ["exec", "-u", "node", devContainer(), "bash", "-c", command],
         {
           encoding: "utf8",
@@ -233,19 +236,29 @@ describe.skipIf(!enabled)(
         }),
       )
 
+      const cliEnv = buildCliEnv({
+        hostEnv: process.env,
+        platform: process.platform,
+        homeDir: homedir(),
+        devsyHome: home,
+        extra: {
+          DEVSY_AGENT_URL: agentUrl,
+          DEVSY_SECRETS_BACKEND: "file",
+          DEVSY_SECRETS_PASSPHRASE: "sidecar-e2e-passphrase",
+          // Podman's storage and settings (runtime), when the run sets them.
+          ...Object.fromEntries(
+            ["CONTAINERS_STORAGE_CONF", "CONTAINERS_CONF_OVERRIDE"].flatMap(
+              (name) => {
+                const value = process.env[name]
+                return value ? [[name, value]] : []
+              },
+            ),
+          ),
+        },
+      })
       const runner = new CliRunner({
         binaryPath: process.env.SH_DEVSY_BIN as string,
-        env: buildCliEnv({
-          hostEnv: process.env,
-          platform: process.platform,
-          homeDir: homedir(),
-          devsyHome: home,
-          extra: {
-            DEVSY_AGENT_URL: agentUrl,
-            DEVSY_SECRETS_BACKEND: "file",
-            DEVSY_SECRETS_PASSPHRASE: "sidecar-e2e-passphrase",
-          },
-        }),
+        env: cliEnv,
       })
       client = new DevsyClient(runner)
       art = new FakeArtifactory()
@@ -301,6 +314,12 @@ describe.skipIf(!enabled)(
 
       // Create it the way `create` does, from a local folder (create takes Git URLs).
       await client.addProvider("docker").catch(() => {})
+      if (ENGINE !== "docker")
+        execFileSync(
+          process.env.SH_DEVSY_BIN as string,
+          ["provider", "set", "docker", "-o", `DOCKER_PATH=${ENGINE}`],
+          { env: cliEnv },
+        )
       await client.initProvider("docker")
       await client.useProvider("docker")
       await client.setContextOptions({
@@ -380,7 +399,10 @@ describe.skipIf(!enabled)(
       expect(inEnv("cat /proc/sys/kernel/hostname")).toBe(
         `${WS}.silicon-harbor.ibm.com`,
       )
-      expect(inEnv("cat /proc/1/comm")).toBe("docker-init") // other runArgs apply
+      // other runArgs apply (--init)
+      expect(inEnv("cat /proc/1/comm")).toBe(
+        ENGINE === "podman" ? "podman-init" : "docker-init",
+      )
     })
 
     it("holds placeholders, the CA and the marker; never a real token", () => {
