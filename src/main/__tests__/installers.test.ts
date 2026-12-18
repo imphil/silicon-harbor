@@ -44,7 +44,10 @@ describe("manifest", () => {
     const win = findAsset(manifest, "podman", "win32", "x64")
     expect(win).toMatchObject({
       ok: true,
-      asset: { kind: "msi", msiProperties: ["ALLUSERS=1"] },
+      asset: {
+        kind: "msi",
+        msiProperties: ["ALLUSERS=1", "SKIP_CONFIG_FILE_CREATION=1"],
+      },
     })
     expect(findAsset(manifest, "xquartz", "darwin", "x64").ok).toBe(true)
     expect(findAsset(manifest, "git-for-windows", "win32", "x64").ok).toBe(true)

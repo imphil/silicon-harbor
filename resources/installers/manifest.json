@@ -11,7 +11,7 @@
           "kind": "msi",
           "url": "https://github.com/podman-container-tools/podman/releases/download/v6.2.1/podman-installer-windows-amd64.msi",
           "sha256": "f53a29fccb6ff1ae999c293c20f340bdc13f7dfb1e6359fe7e67e7d2da5fa23c",
-          "msiProperties": ["ALLUSERS=1"]
+          "msiProperties": ["ALLUSERS=1", "SKIP_CONFIG_FILE_CREATION=1"]
         },
         "darwin-arm64": {
           "kind": "pkg",
