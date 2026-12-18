@@ -60,6 +60,6 @@ loses what exists only inside it.
 
 ## Where your files are
 
-The repository lives inside the environment (on macOS and Windows in a Docker volume, which is
+The repository lives inside the environment (on macOS and Windows in a volume of the container engine, which is
 much faster than sharing a folder with the container). Work on it through the IDE or a terminal
 from Silicon Harbor; commit and push with Git as usual.

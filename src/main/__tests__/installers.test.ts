@@ -32,12 +32,15 @@ describe("manifest", () => {
   const manifest = loadManifest()
 
   it("loads and validates the shipped manifest", () => {
-    expect(manifest.items["rancher-desktop"]?.version).toMatch(/^\d+\.\d+/)
+    expect(manifest.items.podman?.version).toMatch(/^\d+\.\d+/)
   })
 
   it("finds a verified asset per platform and arch", () => {
-    const mac = findAsset(manifest, "rancher-desktop", "darwin", "arm64")
-    expect(mac).toMatchObject({ ok: true, asset: { kind: "dmg" } })
+    const mac = findAsset(manifest, "podman", "darwin", "arm64")
+    expect(mac).toMatchObject({ ok: true, asset: { kind: "pkg" } })
+    // Podman 6 dropped Intel Macs: they get 5.8.
+    const intel = findAsset(manifest, "podman", "darwin", "x64")
+    expect(intel).toMatchObject({ ok: true, asset: { version: "5.8.11" } })
     const win = findAsset(manifest, "podman", "win32", "x64")
     expect(win).toMatchObject({
       ok: true,
@@ -83,12 +86,8 @@ describe("manifest", () => {
   })
 
   it("has no asset for unsupported targets", () => {
-    expect(findAsset(manifest, "rancher-desktop", "linux", "x64").ok).toBe(
-      false,
-    )
-    expect(findAsset(manifest, "rancher-desktop", "win32", "arm64").ok).toBe(
-      false,
-    )
+    expect(findAsset(manifest, "podman", "linux", "x64").ok).toBe(false)
+    expect(findAsset(manifest, "xquartz", "win32", "x64").ok).toBe(false)
   })
 
   it("rejects plain-HTTP URLs and malformed checksums", () => {

@@ -109,10 +109,10 @@ export function buildCliEnv(input: CliEnvInput): NodeJS.ProcessEnv {
 
 /**
  * On macOS, GUI apps inherit a minimal PATH without Homebrew, user-local bin
- * directories or Rancher Desktop's ~/.rd/bin (where its docker CLI lives).
+ * directories or Podman's /opt/podman/bin.
  *
  * Origin: devsy-org/devsy desktop/src/main/executable-path.ts (MPL-2.0),
- * extended with ~/.rd/bin.
+ * extended with /opt/podman/bin.
  */
 export function executableSearchPath(
   currentPath: string,
@@ -122,7 +122,7 @@ export function executableSearchPath(
   if (platform !== "darwin") return currentPath
 
   const extraDirs = [
-    posix.join(home, ".rd", "bin"),
+    "/opt/podman/bin",
     "/usr/local/bin",
     "/opt/homebrew/bin",
     "/opt/homebrew/sbin",

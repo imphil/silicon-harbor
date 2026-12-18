@@ -1,8 +1,8 @@
-import { win32 } from "node:path"
+import { posix, win32 } from "node:path"
 import type { RequirementStatus } from "../../shared/api"
 import {
   MACHINE_NAME,
-  MACHINE_PODMAN_MIN_VERSION,
+  machinePodmanMinVersion,
   machineResources,
   machineSettings,
 } from "../engine/machine"
@@ -16,12 +16,14 @@ import {
 } from "./types"
 
 /**
- * Container engine on Windows: rootless Podman in a Hyper-V machine of
+ * Container engine on Windows and macOS: rootless Podman in a machine of
  * Silicon Harbor's own (engine/machine.ts,
- * docs/developer/container-engine-decision.md).
+ * docs/developer/container-engine-decision.md), with Hyper-V on Windows and
+ * Apple's virtualization (applehv) on macOS.
  *
- * One requirement, checked in order: Podman installed and recent enough,
- * Hyper-V on, the user allowed to run Hyper-V machines, the machine created,
+ * One requirement, checked in order: Podman installed and recent enough;
+ * on Windows Hyper-V on and the user allowed to run Hyper-V machines; on
+ * Apple Silicon Rosetta installed (x86 containers); the machine created,
  * running and answering. Each fix takes the next step.
  */
 
@@ -37,19 +39,22 @@ type MachineState =
   | { kind: "no-hyperv"; podman: string; version: string }
   | { kind: "hyperv-off"; podman: string; version: string }
   | { kind: "not-prepared"; podman: string; version: string }
+  | { kind: "no-rosetta"; podman: string; version: string }
   | { kind: "no-machine"; podman: string; version: string }
   | { kind: "stopped"; podman: string; version: string }
   | { kind: "not-responding"; podman: string; version: string; error: string }
   | { kind: "ok"; version: string }
 
 /**
- * Where Podman's MSI installs podman.exe: per machine (ours), the legacy
- * per-machine folder, per user. Empty on other platforms.
+ * Where Podman's installers put podman: on Windows per machine (ours), the
+ * legacy per-machine folder, per user; on macOS /opt/podman/bin. Empty on
+ * Linux, where it is on PATH.
  */
 export function podmanDirs(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
 ): string[] {
+  if (platform === "darwin") return ["/opt/podman/bin"]
   if (platform !== "win32") return []
   const programFiles = env.ProgramFiles ?? env.PROGRAMFILES
   return [
@@ -61,8 +66,16 @@ export function podmanDirs(
 
 function podmanCandidates(host: Host): string[] {
   return podmanDirs(host.platform, host.env).map((dir) =>
-    win32.join(dir, "podman.exe"),
+    host.platform === "win32"
+      ? win32.join(dir, "podman.exe")
+      : posix.join(dir, "podman"),
   )
+}
+
+/** Rosetta answers when an x86 program can run on this Mac. */
+async function rosettaInstalled(host: Host): Promise<boolean> {
+  const res = await host.run("/usr/bin/arch", ["-x86_64", "/usr/bin/true"])
+  return res.code === 0
 }
 
 export async function findPodman(host: Host): Promise<string | null> {
@@ -104,14 +117,23 @@ export async function diagnoseMachine(host: Host): Promise<MachineState> {
   const podman = await findPodman(host)
   if (!podman) return { kind: "missing" }
   const version = firstVersion((await host.run(podman, ["--version"])).stdout)
-  if (!version || !versionAtLeast(version, MACHINE_PODMAN_MIN_VERSION))
+  const minimum = machinePodmanMinVersion(host.platform, host.arch)
+  if (!version || !versionAtLeast(version, minimum))
     return { kind: "old", podman, version: version ?? "" }
   const base = { podman, version }
 
-  const hyperV = await hyperVState(host)
-  if (hyperV === "none") return { kind: "no-hyperv", ...base }
-  if (hyperV === "off") return { kind: "hyperv-off", ...base }
-  if (!(await inHyperVAdmins(host))) return { kind: "not-prepared", ...base }
+  if (host.platform === "win32") {
+    const hyperV = await hyperVState(host)
+    if (hyperV === "none") return { kind: "no-hyperv", ...base }
+    if (hyperV === "off") return { kind: "hyperv-off", ...base }
+    if (!(await inHyperVAdmins(host))) return { kind: "not-prepared", ...base }
+  }
+  if (
+    host.platform === "darwin" &&
+    host.arch === "arm64" &&
+    !(await rosettaInstalled(host))
+  )
+    return { kind: "no-rosetta", ...base }
 
   const { env } = machineSettings(host)
   const list = await host.run(podman, ["machine", "list", "--format", "json"], {
@@ -150,7 +172,7 @@ export async function diagnoseMachine(host: Host): Promise<MachineState> {
 
 const TITLE = "Container engine"
 
-export const windowsPodman: Requirement = {
+export const podmanMachine: Requirement = {
   id: "container-engine",
 
   async check(ctx): Promise<RequirementStatus> {
@@ -173,7 +195,7 @@ export const windowsPodman: Requirement = {
           ...base,
           state: "warn",
           version,
-          detail: `Podman ${state.version} is too old; Silicon Harbor needs ${MACHINE_PODMAN_MIN_VERSION} or later.`,
+          detail: `Podman ${state.version} is too old; Silicon Harbor needs ${machinePodmanMinVersion(ctx.host.platform, ctx.host.arch)} or later.`,
           fix: { label: "Update" },
         }
       case "no-hyperv":
@@ -215,6 +237,15 @@ export const windowsPodman: Requirement = {
               detail: "Your user account is not set up for Hyper-V yet.",
               fix: { label: "Set up", needsRelogin: true },
             }
+      case "no-rosetta":
+        return {
+          ...base,
+          state: "warn",
+          version,
+          detail:
+            "Rosetta is not installed. Your environments need it for x86 programs.",
+          fix: { label: "Install" },
+        }
       case "no-machine":
         return {
           ...base,
@@ -251,6 +282,18 @@ export const windowsPodman: Requirement = {
       if (state.kind === "missing")
         throw new Error("Podman was installed but cannot be found.")
     }
+    if (state.kind === "no-rosetta") {
+      ctx.progress("Installing Rosetta… You may be asked for your password.")
+      const res = await ctx.host.runElevated("/usr/sbin/softwareupdate", [
+        "--install-rosetta",
+        "--agree-to-license",
+      ])
+      if (res.code !== 0)
+        throw new Error(
+          `Installing Rosetta failed: ${lastLine(res.stderr || res.stdout)}`,
+        )
+      state = await diagnoseMachine(ctx.host)
+    }
     switch (state.kind) {
       case "hyperv-off":
         ctx.progress("Turning on Hyper-V… Confirm the Windows prompt.")
@@ -275,7 +318,7 @@ export const windowsPodman: Requirement = {
         )
         return { needsRelogin: true }
       case "no-machine":
-        await createMachine(ctx, state.podman)
+        await createMachine(ctx, state.podman, state.version)
         return undefined
       case "not-responding":
         ctx.progress("Restarting the virtual machine…")
@@ -296,7 +339,11 @@ export const windowsPodman: Requirement = {
   },
 }
 
-async function createMachine(ctx: RequirementContext, podman: string) {
+async function createMachine(
+  ctx: RequirementContext,
+  podman: string,
+  version: string,
+) {
   const { cpus, memoryMiB, diskGiB } = machineResources(
     ctx.host.cpus,
     ctx.host.memoryBytes,
@@ -316,8 +363,9 @@ async function createMachine(ctx: RequirementContext, podman: string) {
       String(memoryMiB),
       "--disk-size",
       String(diskGiB),
-      // The company's CA certificates, e.g. for a TLS-inspecting proxy.
-      "--import-native-ca",
+      // The company's CA certificates, e.g. for a TLS-inspecting proxy
+      // (Podman 6; Podman 5.8 on Intel Macs has no such option).
+      ...(versionAtLeast(version, "6.0") ? ["--import-native-ca"] : []),
       "--now",
     ],
     MACHINE_INIT_MS,

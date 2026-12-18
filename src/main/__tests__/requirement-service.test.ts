@@ -123,7 +123,9 @@ describe("RequirementService", () => {
     }
     const { service } = setup([noFix])
     await expect(service.fix("ide")).rejects.toThrow(/cannot be fixed/)
-    await expect(service.fix("wsl")).rejects.toThrow(/cannot be fixed/)
+    await expect(service.fix("git-credentials")).rejects.toThrow(
+      /cannot be fixed/,
+    )
 
     let release = () => {}
     const slow: Requirement = {

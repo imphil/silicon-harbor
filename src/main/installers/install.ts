@@ -40,7 +40,7 @@ export interface InstallInput {
   asset: Asset
   /** The verified installer file. */
   file: string
-  /** Display name for messages, e.g. "Rancher Desktop". */
+  /** Display name for messages, e.g. "Podman". */
   name: string
   /** binary kind: where to install it. */
   binaryDest?: string

@@ -5,11 +5,7 @@ import { ICR_MIN_VERSION } from "../credentials/ibmcloud"
 import { machineResources, machineSettings } from "../engine/machine"
 import { linuxPodmanSettings } from "../engine/podman"
 import { loadManifest, ManifestSchema } from "../installers/manifest"
-import {
-  linuxPodman,
-  nextSubidEntry,
-  rancherDesktop,
-} from "../requirements/container-engine"
+import { linuxPodman, nextSubidEntry } from "../requirements/container-engine"
 import { credentialHelper } from "../requirements/credential-helper"
 import {
   dockerConfigPath,
@@ -19,19 +15,12 @@ import {
 } from "../requirements/docker-config"
 import { gitCredentials } from "../requirements/git-credentials"
 import { BOB_DOWNLOAD_URL, ide } from "../requirements/ide"
-import { windowsPodman } from "../requirements/podman-machine"
+import { podmanMachine } from "../requirements/podman-machine"
 import { requirementsFor } from "../requirements/registry"
 import { versionAtLeast } from "../requirements/types"
 import { userBinDir } from "../requirements/user-bin"
-import { parseWslVersion, wsl } from "../requirements/wsl"
 import { xquartz } from "../requirements/xquartz"
 import { FakeHost, fail, fakeContext, ok } from "./fake-host"
-
-const RD_APP = "/Applications/Rancher Desktop.app"
-const RD_RDCTL = `${RD_APP}/Contents/Resources/resources/darwin/bin/rdctl`
-const RD_DOCKER = `${RD_APP}/Contents/Resources/resources/darwin/bin/docker`
-const settingsJson = (engine: string) =>
-  ok(JSON.stringify({ containerEngine: { name: engine } }))
 
 describe("registry", () => {
   it("lists the requirements per platform in display order", () => {
@@ -55,119 +44,6 @@ describe("registry", () => {
       "git-credentials",
       "ide",
     ])
-  })
-})
-
-describe("container engine: Rancher Desktop (macOS)", () => {
-  const macHost = (commands: Record<string, ReturnType<typeof ok>> = {}) =>
-    new FakeHost({
-      platform: "darwin",
-      dirs: [RD_APP],
-      path: { docker: RD_DOCKER },
-      commands: {
-        "/usr/bin/defaults": ok("1.25.0\n"),
-        [`${RD_RDCTL} list-settings`]: settingsJson("moby"),
-        [`${RD_DOCKER} info --format {{.ServerVersion}}`]: ok("28.5.1\n"),
-        ...commands,
-      },
-    })
-
-  it("is ok when running with dockerd and docker answers", async () => {
-    const status = await rancherDesktop.check(fakeContext(macHost()))
-    expect(status).toEqual({
-      id: "container-engine",
-      title: "Rancher Desktop",
-      state: "ok",
-      version: "1.25.0",
-      detail: "Running with dockerd (moby).",
-    })
-  })
-
-  it("offers to install when missing, then starts it with dockerd", async () => {
-    const host = new FakeHost({ platform: "darwin" })
-    const ctx = fakeContext(host, {
-      onInstall: () => {
-        host.dirs.add(RD_APP)
-        host.commands[`${RD_RDCTL} list-settings`] = fail("not running")
-        host.commands[
-          `${RD_RDCTL} start --container-engine.name=moby --application.start-in-background`
-        ] = ok()
-        host.commands[`${RD_RDCTL} version`] = ok(
-          "rdctl client version: 1.25.0",
-        )
-      },
-    })
-    expect(await rancherDesktop.check(ctx)).toMatchObject({
-      state: "missing",
-      detail: "Not installed. Runs your environments.",
-      fix: { label: "Install" },
-    })
-    await rancherDesktop.fix?.(ctx)
-    expect(ctx.installs).toEqual([
-      { id: "rancher-desktop", binaryDest: undefined },
-    ])
-    expect(host.runs).toContain(
-      `${RD_RDCTL} start --container-engine.name=moby --application.start-in-background`,
-    )
-  })
-
-  it("switches a containerd setup to dockerd", async () => {
-    const host = macHost({
-      [`${RD_RDCTL} list-settings`]: settingsJson("containerd"),
-      [`${RD_RDCTL} set --container-engine.name=moby`]: ok(),
-    })
-    const ctx = fakeContext(host)
-    expect(await rancherDesktop.check(ctx)).toMatchObject({
-      state: "warn",
-      detail:
-        "Uses the wrong engine (containerd). Silicon Harbor needs dockerd.",
-      fix: { label: "Switch to dockerd" },
-    })
-    await rancherDesktop.fix?.(ctx)
-    expect(host.runs).toContain(`${RD_RDCTL} set --container-engine.name=moby`)
-    expect(host.elevatedRuns).toEqual([])
-  })
-
-  it("offers to start it when installed but not running", async () => {
-    const host = macHost({ [`${RD_RDCTL} list-settings`]: fail("no server") })
-    expect(await rancherDesktop.check(fakeContext(host))).toMatchObject({
-      state: "warn",
-      detail: "Installed, but not running.",
-      fix: { label: "Start" },
-    })
-  })
-})
-
-describe("container engine: Rancher Desktop (Windows)", () => {
-  const root = "C:\\Users\\dev\\AppData\\Local\\Programs\\Rancher Desktop"
-  const bin = `${root}\\resources\\resources\\win32\\bin`
-
-  it("finds the per-user install and checks the engine", async () => {
-    const host = new FakeHost({
-      platform: "win32",
-      env: { LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local" },
-      files: { [`${bin}\\rdctl.exe`]: "", [`${bin}\\docker.exe`]: "" },
-      commands: {
-        [`${bin}\\rdctl.exe version`]: ok("rdctl client version: 1.25.0"),
-        [`${bin}\\rdctl.exe list-settings`]: settingsJson("moby"),
-        [`${bin}\\docker.exe info --format {{.ServerVersion}}`]: ok("28.5.1"),
-      },
-    })
-    expect(await rancherDesktop.check(fakeContext(host))).toMatchObject({
-      state: "ok",
-      version: "1.25.0",
-    })
-  })
-
-  it("is missing without an install", async () => {
-    const host = new FakeHost({
-      platform: "win32",
-      env: { LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local" },
-    })
-    expect(await rancherDesktop.check(fakeContext(host))).toMatchObject({
-      state: "missing",
-      fix: { label: "Install" },
-    })
   })
 })
 
@@ -424,7 +300,7 @@ describe("container engine: Podman machine (Windows)", () => {
     })
 
   it("is ok when the machine runs and answers", async () => {
-    expect(await windowsPodman.check(fakeContext(winHost()))).toEqual({
+    expect(await podmanMachine.check(fakeContext(winHost()))).toEqual({
       id: "container-engine",
       title: "Container engine",
       state: "ok",
@@ -440,11 +316,11 @@ describe("container engine: Podman machine (Windows)", () => {
         host.files[PODMAN] = ""
       },
     })
-    expect(await windowsPodman.check(ctx)).toMatchObject({
+    expect(await podmanMachine.check(ctx)).toMatchObject({
       state: "missing",
       fix: { label: "Install" },
     })
-    await windowsPodman.fix?.(ctx)
+    await podmanMachine.fix?.(ctx)
     expect(ctx.installs.map((i) => i.id)).toEqual(["podman"])
   })
 
@@ -452,7 +328,7 @@ describe("container engine: Podman machine (Windows)", () => {
     const host = winHost({
       [`${PODMAN} --version`]: ok("podman version 5.8.0"),
     })
-    expect(await windowsPodman.check(fakeContext(host))).toMatchObject({
+    expect(await podmanMachine.check(fakeContext(host))).toMatchObject({
       state: "warn",
       fix: { label: "Update" },
     })
@@ -461,11 +337,11 @@ describe("container engine: Podman machine (Windows)", () => {
   it("turns on Hyper-V and prepares Podman for it, then asks for a restart", async () => {
     const host = winHost({ [CIM]: ok("2\r\n") })
     const ctx = fakeContext(host)
-    expect(await windowsPodman.check(ctx)).toMatchObject({
+    expect(await podmanMachine.check(ctx)).toMatchObject({
       state: "warn",
       fix: { label: "Turn on", needsReboot: true },
     })
-    expect(await windowsPodman.fix?.(ctx)).toEqual({ needsReboot: true })
+    expect(await podmanMachine.fix?.(ctx)).toEqual({ needsReboot: true })
     expect(host.elevatedRuns).toHaveLength(1)
     expect(host.elevatedRuns[0]).toContain(
       "Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All",
@@ -474,14 +350,14 @@ describe("container engine: Podman machine (Windows)", () => {
       "& 'C:\\Program Files\\Podman\\podman.exe' system hyperv-prep",
     )
     expect(
-      await windowsPodman.check(fakeContext(host, { pending: "reboot" })),
+      await podmanMachine.check(fakeContext(host, { pending: "reboot" })),
     ).toMatchObject({
       detail: "Hyper-V is turned on. Restart the computer once to finish.",
     })
   })
 
   it("says when Windows has no Hyper-V", async () => {
-    const status = await windowsPodman.check(
+    const status = await podmanMachine.check(
       fakeContext(winHost({ [CIM]: ok("") })),
     )
     expect(status).toMatchObject({ state: "missing" })
@@ -493,10 +369,10 @@ describe("container engine: Podman machine (Windows)", () => {
       [GROUPS]: ok('"BUILTIN\\Users","Alias","S-1-5-32-545"'),
     })
     const ctx = fakeContext(host)
-    expect(await windowsPodman.check(ctx)).toMatchObject({
+    expect(await podmanMachine.check(ctx)).toMatchObject({
       fix: { label: "Set up", needsRelogin: true },
     })
-    expect(await windowsPodman.fix?.(ctx)).toEqual({ needsRelogin: true })
+    expect(await podmanMachine.fix?.(ctx)).toEqual({ needsRelogin: true })
     expect(host.elevatedRuns[0]).toContain("system hyperv-prep")
   })
 
@@ -506,10 +382,10 @@ describe("container engine: Podman machine (Windows)", () => {
     host.memoryBytes = 32 * 1024 ** 3
     host.commands[PODMAN] = ok()
     const ctx = fakeContext(host)
-    expect(await windowsPodman.check(ctx)).toMatchObject({
+    expect(await podmanMachine.check(ctx)).toMatchObject({
       fix: { label: "Create" },
     })
-    await windowsPodman.fix?.(ctx)
+    await podmanMachine.fix?.(ctx)
     expect(host.runs).toContain(
       `${PODMAN} machine init silicon-harbor --cpus 6 --memory 16384 --disk-size 200 --import-native-ca --now`,
     )
@@ -519,10 +395,10 @@ describe("container engine: Podman machine (Windows)", () => {
     const host = winHost({ [LIST]: machine(false) })
     host.commands[PODMAN] = ok()
     const ctx = fakeContext(host)
-    expect(await windowsPodman.check(ctx)).toMatchObject({
+    expect(await podmanMachine.check(ctx)).toMatchObject({
       fix: { label: "Start", automatic: true },
     })
-    await windowsPodman.fix?.(ctx)
+    await podmanMachine.fix?.(ctx)
     expect(host.runs).toContain(`${PODMAN} machine start silicon-harbor`)
   })
 
@@ -530,18 +406,98 @@ describe("container engine: Podman machine (Windows)", () => {
     const host = winHost({ [INFO]: fail("Cannot connect to Podman") })
     host.commands[PODMAN] = ok()
     const ctx = fakeContext(host)
-    expect(await windowsPodman.check(ctx)).toMatchObject({
+    expect(await podmanMachine.check(ctx)).toMatchObject({
       detail:
         "The virtual machine is running, but it does not respond: Cannot connect to Podman",
       fix: { label: "Restart" },
     })
     host.runs = []
-    await windowsPodman.fix?.(ctx)
+    await podmanMachine.fix?.(ctx)
     expect(host.runs.filter((r) => r.includes(" machine "))).toEqual([
       `${PODMAN} machine list --format json`,
       `${PODMAN} machine stop silicon-harbor`,
       `${PODMAN} machine start silicon-harbor`,
     ])
+  })
+})
+
+describe("container engine: Podman machine (macOS)", () => {
+  const PODMAN = "/opt/podman/bin/podman"
+  const LIST = `${PODMAN} machine list --format json`
+  const ROSETTA = "/usr/bin/arch -x86_64 /usr/bin/true"
+  const macHost = (
+    arch: "arm64" | "x64",
+    commands: Record<string, ReturnType<typeof ok>> = {},
+  ) =>
+    new FakeHost({
+      platform: "darwin",
+      arch,
+      files: { [PODMAN]: "" },
+      commands: {
+        [`${PODMAN} --version`]: ok("podman version 6.2.1\n"),
+        [ROSETTA]: ok(),
+        [LIST]: ok(JSON.stringify([{ Name: "silicon-harbor", Running: true }])),
+        [`${PODMAN} info --format {{.Host.Security.Rootless}}`]: ok("true\n"),
+        ...commands,
+      },
+    })
+
+  it("is ok without any Hyper-V step", async () => {
+    const host = macHost("arm64")
+    expect(await podmanMachine.check(fakeContext(host))).toMatchObject({
+      state: "ok",
+      detail: "Podman is ready.",
+    })
+    expect(host.runs.some((r) => r.includes("powershell"))).toBe(false)
+  })
+
+  it("installs Rosetta on Apple Silicon before creating the machine", async () => {
+    const host = macHost("arm64", {
+      [ROSETTA]: fail("Bad CPU type in executable", 1),
+      [LIST]: ok("[]"),
+    })
+    host.commands[PODMAN] = ok()
+    host.elevatedResponses["/usr/sbin/softwareupdate"] = () => {
+      host.commands[ROSETTA] = ok()
+      return ok()
+    }
+    const ctx = fakeContext(host)
+    expect(await podmanMachine.check(ctx)).toMatchObject({
+      state: "warn",
+      fix: { label: "Install" },
+    })
+    await podmanMachine.fix?.(ctx)
+    expect(host.elevatedRuns).toEqual([
+      "/usr/sbin/softwareupdate --install-rosetta --agree-to-license",
+    ])
+    expect(host.runs.some((r) => r.startsWith(`${PODMAN} machine init`))).toBe(
+      true,
+    )
+  })
+
+  it("accepts Podman 5.8 on Intel Macs, without the CA option it lacks", async () => {
+    const host = macHost("x64", {
+      [`${PODMAN} --version`]: ok("podman version 5.8.11\n"),
+      [LIST]: ok("[]"),
+    })
+    host.commands[PODMAN] = ok()
+    const ctx = fakeContext(host)
+    expect(await podmanMachine.check(ctx)).toMatchObject({
+      fix: { label: "Create" },
+    })
+    await podmanMachine.fix?.(ctx)
+    const init = host.runs.find((r) => r.startsWith(`${PODMAN} machine init`))
+    expect(init).toContain("--now")
+    expect(init).not.toContain("--import-native-ca")
+    expect(host.runs).not.toContain(ROSETTA)
+
+    const arm = macHost("arm64", {
+      [`${PODMAN} --version`]: ok("podman version 5.8.11\n"),
+    })
+    expect(await podmanMachine.check(fakeContext(arm))).toMatchObject({
+      state: "warn",
+      fix: { label: "Update" },
+    })
   })
 })
 
@@ -584,66 +540,6 @@ describe("Podman machine settings", () => {
       diskGiB: 200,
     })
     expect(machineResources(32, 128 * 1024 ** 3).memoryMiB).toBe(16384)
-  })
-})
-
-describe("WSL", () => {
-  it("parses wsl --version", () => {
-    expect(parseWslVersion("WSL version: 2.6.1.0\r\nKernel version: 6.6")).toBe(
-      "2.6.1.0",
-    )
-    expect(parseWslVersion("WSL-Version: 2.3.26.0")).toBe("2.3.26.0")
-  })
-
-  it("is ok with WSL 2", async () => {
-    const host = new FakeHost({
-      platform: "win32",
-      commands: { "wsl.exe --version": ok("WSL version: 2.6.1.0\r\n") },
-    })
-    expect(await wsl.check(fakeContext(host))).toEqual({
-      id: "wsl",
-      title: "WSL 2",
-      state: "ok",
-      version: "2.6.1",
-      detail: "WSLg shows graphical tools from your environments.",
-    })
-  })
-
-  it("installs WSL elevated and asks for a restart", async () => {
-    const host = new FakeHost({
-      platform: "win32",
-      commands: { "wsl.exe": fail("not installed", 50) },
-    })
-    const ctx = fakeContext(host)
-    expect(await wsl.check(ctx)).toMatchObject({
-      state: "missing",
-      fix: { label: "Install", needsReboot: true },
-    })
-    expect(await wsl.fix?.(ctx)).toEqual({ needsReboot: true })
-    expect(host.elevatedRuns).toEqual(["wsl.exe --install --no-distribution"])
-
-    const pending = fakeContext(host, { pending: "reboot" })
-    expect(await wsl.check(pending)).toMatchObject({
-      state: "warn",
-      detail: "Installed. Restart the computer once to finish.",
-    })
-  })
-
-  it("updates the old in-box WSL", async () => {
-    const host = new FakeHost({
-      platform: "win32",
-      commands: {
-        "wsl.exe --version": fail("invalid option"),
-        "wsl.exe --status": ok("Default Version: 1"),
-      },
-    })
-    const ctx = fakeContext(host)
-    expect(await wsl.check(ctx)).toMatchObject({
-      state: "warn",
-      fix: { label: "Update" },
-    })
-    await wsl.fix?.(ctx)
-    expect(host.elevatedRuns).toEqual(["wsl.exe --update"])
   })
 })
 

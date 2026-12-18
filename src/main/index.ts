@@ -70,7 +70,7 @@ function startBackend(): void {
   const devsyHome = defaultDevsyHome(process.platform, homedir(), process.env)
   mkdirSync(devsyHome, { recursive: true })
   // Silicon Harbor's own Podman settings: on Linux its store
-  // (engine/podman.ts), on Windows its machine (engine/machine.ts).
+  // (engine/podman.ts), on Windows and macOS its machine (engine/machine.ts).
   const engineEnv =
     process.platform === "linux"
       ? writeLinuxPodmanSettings({
@@ -78,7 +78,7 @@ function startBackend(): void {
           env: process.env,
           userName: currentUserName(),
         })
-      : process.platform === "win32"
+      : process.platform === "win32" || process.platform === "darwin"
         ? writeMachineSettings({
             platform: process.platform,
             arch: process.arch,
@@ -99,8 +99,8 @@ function startBackend(): void {
       platform: process.platform,
       homeDir: homedir(),
       devsyHome,
-      // Podman's install folders: the PATH Windows gives a running app does
-      // not have them after Podman was installed.
+      // Podman's install folders: a running app's PATH lacks them after
+      // Podman was installed (Windows), and GUI apps get a minimal PATH (macOS).
       extraPathDirs: [binDir, ...podmanDirs(process.platform, process.env)],
       extra: engineEnv,
     }),
@@ -117,7 +117,7 @@ function startBackend(): void {
     log: (entry) => setupLog.write(entry),
     homeDir: homedir(),
     userName: currentUserName(),
-    // GUI apps on macOS get a minimal PATH; find Homebrew/Rancher tools.
+    // GUI apps on macOS get a minimal PATH; find Homebrew and Podman.
     env: {
       ...process.env,
       PATH: executableSearchPath(
@@ -259,9 +259,9 @@ function cloneIntoVolumeFor(platform: NodeJS.Platform): boolean {
   return platform === "darwin" || platform === "win32"
 }
 
-/** Devsy's provider: Podman on Linux and Windows, Rancher Desktop's Docker on macOS (for now). */
-function providerFor(platform: NodeJS.Platform): EngineProvider {
-  return platform === "darwin" ? "docker" : "podman"
+/** Devsy's provider: rootless Podman on every platform. */
+function providerFor(_platform: NodeJS.Platform): EngineProvider {
+  return "podman"
 }
 
 function currentUserName(): string {

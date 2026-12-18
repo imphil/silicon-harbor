@@ -157,7 +157,6 @@ export interface LogLine {
 
 export type RequirementId =
   | "container-engine"
-  | "wsl"
   | "xquartz"
   | "credential-helper"
   | "git-credentials"
@@ -165,7 +164,7 @@ export type RequirementId =
 
 export interface RequirementStatus {
   id: RequirementId
-  /** e.g. "Rancher Desktop", "Docker Engine", "XQuartz". */
+  /** e.g. "Container engine", "XQuartz". */
   title: string
   state: "ok" | "warn" | "missing" | "working"
   version?: string
@@ -178,7 +177,7 @@ export interface RequirementStatus {
     needsReboot?: boolean
     /**
      * Safe to run without asking (no admin rights, no downloads), e.g.
-     * starting an installed Rancher Desktop. Runs once per app session.
+     * starting the Podman machine. Runs once per app session.
      */
     automatic?: boolean
   }

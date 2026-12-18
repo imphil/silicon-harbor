@@ -16,8 +16,17 @@ import { defaultDevsyHome } from "../devsy/env"
  */
 
 export const MACHINE_NAME = "silicon-harbor"
-/** Oldest Podman we accept on Windows and macOS; tested with 6.2. */
-export const MACHINE_PODMAN_MIN_VERSION = "6.0"
+
+/**
+ * Oldest Podman we accept with a machine; tested with 6.2. Podman 6 dropped
+ * Intel Macs, which stay on 5.8 (fixes until June 2027).
+ */
+export function machinePodmanMinVersion(
+  platform: NodeJS.Platform,
+  arch: string,
+): string {
+  return platform === "darwin" && arch === "x64" ? "5.8" : "6.0"
+}
 
 export type MachineProvider = "hyperv" | "applehv"
 

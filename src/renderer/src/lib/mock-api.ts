@@ -217,19 +217,19 @@ function requirementsFor(
     firstRun
       ? {
           id: "container-engine",
-          title: "Rancher Desktop",
+          title: "Container engine",
           state: "warn",
-          version: "1.20.0",
+          version: "6.2.1",
           detail:
-            "Uses the wrong engine (containerd). Silicon Harbor needs dockerd.",
-          fix: { label: "Switch to dockerd" },
+            "The virtual machine for your environments does not exist yet.",
+          fix: { label: "Create" },
         }
       : {
           id: "container-engine",
-          title: "Rancher Desktop",
+          title: "Container engine",
           state: "ok",
-          version: "1.20.0",
-          detail: "Running with dockerd (moby).",
+          version: "6.2.1",
+          detail: "Podman is ready.",
         },
     allOk
       ? {
@@ -342,7 +342,7 @@ function mockCredentials(
 
 // Wording after a fix, matching the real checks (src/main/requirements).
 const FIXED_DETAIL: Partial<Record<RequirementId, string>> = {
-  "container-engine": "Running with dockerd (moby).",
+  "container-engine": "Podman is ready.",
   xquartz: "Installed. Log out and back in once to finish.",
   "credential-helper": "Signs in to icr.io with your IBM Cloud login.",
   "git-credentials": "Signs Git and the GitHub CLI in to github.ibm.com.",
@@ -350,12 +350,8 @@ const FIXED_DETAIL: Partial<Record<RequirementId, string>> = {
 
 /** What an item shows after its fix, as in the real backend. */
 function afterFix(
-  platform: MockPlatform,
   req: RequirementStatus,
 ): Pick<RequirementStatus, "state" | "detail"> {
-  if (platform !== "mac" && req.id === "container-engine") {
-    return { state: "ok", detail: "Podman is ready." }
-  }
   return {
     state: "ok",
     detail:
@@ -569,7 +565,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
       {
         step: "check",
         ms: 300,
-        logs: ["Checking Rancher Desktop … ready"],
+        logs: ["Checking the container engine … ready"],
       },
     ]
     if (kind === "create" || kind === "reset") {
@@ -937,7 +933,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
       emitReqs()
       await delay(1200)
       requirements = requirements.map((r) =>
-        r.id === id ? { ...r, ...afterFix(platform, r), fix: undefined } : r,
+        r.id === id ? { ...r, ...afterFix(r), fix: undefined } : r,
       )
       emitReqs()
     },

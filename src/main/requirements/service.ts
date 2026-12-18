@@ -81,7 +81,7 @@ export class RequirementService {
   }
 
   /**
-   * Runs fixes marked automatic (e.g. starting Rancher Desktop), once per
+   * Runs fixes marked automatic (e.g. starting the Podman machine), once per
    * session each: if one fails or is undone by the user, the item stays as
    * the check shows it and the user decides.
    */

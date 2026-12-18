@@ -2,25 +2,6 @@
   "schemaVersion": 1,
   "updated": "2026-12-18",
   "items": {
-    "rancher-desktop": {
-      "name": "Rancher Desktop",
-      "version": "1.25.0",
-      "homepage": "https://rancherdesktop.io/",
-      "assets": {
-        "darwin-arm64": {
-          "kind": "dmg",
-          "url": "https://github.com/rancher-sandbox/rancher-desktop/releases/download/v1.25.0/Rancher.Desktop-1.25.0.aarch64.dmg",
-          "sha256": "17b93863838fc3860d4adb0fa58a76a283011c3ea8743205b306e23f5282c671",
-          "appName": "Rancher Desktop.app"
-        },
-        "darwin-x64": {
-          "kind": "dmg",
-          "url": "https://github.com/rancher-sandbox/rancher-desktop/releases/download/v1.25.0/Rancher.Desktop-1.25.0.x86_64.dmg",
-          "sha256": "859c6384ac33e8c1ddc0f37eb8e0ed26cdd977d6ac0a58b9235e7a2a4c33080b",
-          "appName": "Rancher Desktop.app"
-        }
-      }
-    },
     "podman": {
       "name": "Podman",
       "version": "6.2.1",
@@ -31,6 +12,17 @@
           "url": "https://github.com/podman-container-tools/podman/releases/download/v6.2.1/podman-installer-windows-amd64.msi",
           "sha256": "f53a29fccb6ff1ae999c293c20f340bdc13f7dfb1e6359fe7e67e7d2da5fa23c",
           "msiProperties": ["ALLUSERS=1"]
+        },
+        "darwin-arm64": {
+          "kind": "pkg",
+          "url": "https://github.com/podman-container-tools/podman/releases/download/v6.2.1/podman-installer-macos-arm64.pkg",
+          "sha256": "bb8983a683ba4ef09c5fc468dc25ac9e68e50caa614a7620a95fbd37d7fb7408"
+        },
+        "darwin-x64": {
+          "kind": "pkg",
+          "version": "5.8.11",
+          "url": "https://github.com/podman-container-tools/podman/releases/download/v5.8.11/podman-installer-macos-amd64.pkg",
+          "sha256": "a564e3ebb73dba10ae581781a02c3eec1b0c52bcd22b87051e9a3e68a65de308"
         }
       }
     },

@@ -82,10 +82,10 @@ describe("buildCliEnv", () => {
     expect(win.Path).toBe("C:\\Users\\u\\.silicon-harbor\\bin;C:\\Windows")
   })
 
-  it("adds Rancher Desktop and Homebrew to PATH on macOS only", () => {
+  it("adds Podman and Homebrew to PATH on macOS only", () => {
     const mac = executableSearchPath("/usr/bin:/bin", "darwin", "/Users/u")
     expect(mac.split(":").slice(0, 2)).toEqual([
-      "/Users/u/.rd/bin",
+      "/opt/podman/bin",
       "/usr/local/bin",
     ])
     expect(mac).toContain("/opt/homebrew/bin")

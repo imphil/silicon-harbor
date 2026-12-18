@@ -8,7 +8,6 @@ import manifestJson from "../../../resources/installers/manifest.json"
  */
 
 export const InstallerIdSchema = z.enum([
-  "rancher-desktop",
   "podman",
   "xquartz",
   "gh",
@@ -39,6 +38,8 @@ export const AssetSchema = z
     sha256: Sha256Schema.nullable(),
     /** dmg only: the .app inside the image. */
     appName: z.string().optional(),
+    /** This target's version, when it differs from the item's. */
+    version: z.string().optional(),
     /** msi only: properties for msiexec, e.g. ALLUSERS=1. */
     msiProperties: z
       .array(z.string().regex(/^[A-Z_]+=[A-Za-z0-9_.-]*$/))

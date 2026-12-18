@@ -51,7 +51,6 @@ const SETUP_LOG_LINES = 200
 
 const RequirementIdSchema = z.enum([
   "container-engine",
-  "wsl",
   "xquartz",
   "credential-helper",
   "git-credentials",

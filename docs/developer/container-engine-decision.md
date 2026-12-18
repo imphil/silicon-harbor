@@ -516,6 +516,12 @@ and a Box64 variant.
   computer's processors and memory and the host's CA certificates, started automatically. Devsy
   uses the `podman` provider with `CONTAINER_CONNECTION=silicon-harbor` and
   `CONTAINERS_CONF_OVERRIDE` (`provider = "hyperv"`). Not yet tried on a Windows computer.
+- **Silicon Harbor, macOS:** the same machine requirement: Podman (pinned pkg; 6.2.1 on Apple
+  Silicon, 5.8.11 on Intel Macs), on Apple Silicon Rosetta (`softwareupdate --install-rosetta`),
+  the machine `silicon-harbor` with the `applehv` provider and, on Apple Silicon, `rosetta = true`.
+  Rancher Desktop and WSL 2 are gone from Silicon Harbor. Not yet tried on a Mac. Open: Podman
+  5.8 has no `--import-native-ca`, so on Intel Macs the company CA certificates don't reach the
+  machine yet.
 - **Found with the test machine, still open:**
   - Builds through a machine ask every credential helper in the Docker config for credentials. One
     helper that fails (a missing `docker-credential-gcloud`, a keyring that can't be reached)
