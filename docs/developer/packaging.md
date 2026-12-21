@@ -12,6 +12,25 @@ Output goes to `release/`. Tool requirements and caveats are in [](spikes/packag
 Actions runs the same commands on Ubuntu runners and builds a draft release for `v*` tags
 (`.github/workflows/build.yml`).
 
+## Versions
+
+A release is `version` from `package.json`, and its RPM is `<version>-1`. For a release, bump
+`version` in the commit you tag `v<version>`; the workflow checks that they match.
+
+Every other CI build (main, pull requests, runs by hand) is a snapshot, named after the UTC build
+time and the commit, in Fedora's snapshot versioning:
+
+| Where                           | Example                             |
+| ------------------------------- | ----------------------------------- |
+| The app (Settings, diagnostics) | `0.0.1+20261221.095543git65af14c`   |
+| RPM                             | `0.0.1^20261221.095543git65af14c-1` |
+
+The time after the date makes builds on the same day sort in order. A snapshot sorts after the
+release of its version and before the next one, so `dnf install` of any newer build updates the one
+installed. The workflow sets the app version with `npm pkg set` (semver build metadata, since
+electron-builder accepts only semver) and the RPM version with an fpm `--version` that overrides
+electron-builder's. Local builds keep the plain version.
+
 ## The bundled Devsy CLI
 
 `resources/devsy/devsy.json` pins the Devsy version and the SHA-256 of each platform's binary;

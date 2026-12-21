@@ -82,6 +82,27 @@ jobs:
           cache: npm
       - run: npm ci
 
+      # Builds other than releases are snapshots, named after the UTC build time
+      # and the commit: the app shows 0.0.1+20261221.095543git65af14c, the RPM
+      # is 0.0.1^20261221.095543git65af14c-1 (Fedora's snapshot versioning,
+      # with the time so builds on the same day sort too). See
+      # docs/developer/packaging.md.
+      - name: Snapshot version
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          snapshot="$(date -u +%Y%m%d.%H%M%S)git${SHA::7}"
+          npm pkg set version="${version}+${snapshot}"
+          # electron-builder drops the +… from the version it packages with
+          # (the app's package.json keeps it); fpm takes the last --version.
+          if [ "$TARGET" = linux ]; then
+            echo "PACKAGE_ARGS=-c.rpm.fpm=--version -c.rpm.fpm=${version}^${snapshot}" >> "$GITHUB_ENV"
+          fi
+
       # Before the cache step: its key hashes devsy.json.
       - name: Use Devsy ${{ inputs.devsy_tag }} (test build)
         if: inputs.devsy_tag != ''
@@ -115,7 +136,7 @@ jobs:
       # Releases are made by the release job below, never by electron-builder.
       - name: Package
         if: matrix.target != 'win'
-        run: npm run package:${{ matrix.target }} -- --publish never
+        run: npm run package:${{ matrix.target }} -- --publish never ${PACKAGE_ARGS:-}
 
       # electron-builder runs the 32-bit NSIS stub under Wine to generate the
       # uninstaller, even with signAndEditExecutable: false. The runner's apt
