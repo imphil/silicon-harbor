@@ -4,6 +4,7 @@
  * on the test machine; they only read (fixes are never triggered here).
  */
 import { expect, test } from "@playwright/test"
+import { credentialsPending, health } from "../src/renderer/src/lib/readiness"
 import { type LaunchedApp, launch } from "./app"
 
 let launched: LaunchedApp
@@ -51,17 +52,38 @@ test("shows the environments page from the real backend", async () => {
   ).toBeVisible()
 })
 
-test("shows the real requirement check result in the header", async () => {
+test("shows the real requirement and sign-in checks in the header", async () => {
   const { page } = launched
   const reqs = await page.evaluate(() =>
     window.siliconHarbor?.checkRequirements(),
   )
   expect(reqs?.length).toBeGreaterThan(0)
-  const issues = (reqs ?? []).filter(
-    (r) => r.state === "missing" || r.state === "warn",
-  ).length
-  await expect(page.getByTestId("health")).toHaveText(
-    issues === 0 ? "Ready" : issues === 1 ? "1 issue" : `${issues} issues`,
+  // The IBM Cloud check answers after the others.
+  await expect
+    .poll(
+      async () =>
+        credentialsPending(
+          (await page.evaluate(() => window.siliconHarbor?.getCredentials())) ??
+            null,
+        ),
+      { timeout: 70_000 },
+    )
+    .toBe(false)
+  const creds = await page.evaluate(() =>
+    window.siliconHarbor?.getCredentials(),
+  )
+  const expected = health({
+    requirementIssues: (reqs ?? [])
+      .filter((r) => r.state === "missing" || r.state === "warn")
+      .map((r) => r.id),
+    requirementsError: false,
+    credentials: creds ?? null,
+    credentialsError: false,
+  })
+  await expect(page.getByTestId("health")).toHaveText(expected.label)
+  await expect(page.getByTestId("health")).toHaveAttribute(
+    "href",
+    expected.href,
   )
 })
 

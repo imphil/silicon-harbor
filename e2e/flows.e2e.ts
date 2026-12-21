@@ -33,7 +33,15 @@ test("first run: set up the machine, then continue to environments", async () =>
   await page.getByRole("button", { name: "Continue" }).click()
   await expect(page.locator("h1")).toHaveText("Environments")
   await expect(page.getByTestId("empty-state")).toBeVisible()
-  await expect(page.getByTestId("health")).toHaveText("Ready")
+  // This computer is ready, but a new user has no sign-ins yet: not "Ready".
+  const health = page.getByTestId("health")
+  await expect(health).toHaveText("3 issues")
+  await expect(page.getByTestId("issue-bar")).toContainText(
+    "3 sign-ins need attention.",
+  )
+  await health.click()
+  await expect(page).toHaveURL(/#\/settings\/credentials$/)
+  await expect(page.getByText("3 sign-ins need attention.")).toBeVisible()
 })
 
 test("create an environment: five steps, then running in the IDE", async () => {
@@ -214,6 +222,8 @@ test("health status and warning bar lead to the fix in Settings", async () => {
   await expect(page.getByTestId("health")).toHaveText("Ready", {
     timeout: 10_000,
   })
+  await page.getByRole("link", { name: "Credentials", exact: true }).click()
+  await expect(page.getByText("You are signed in everywhere.")).toBeVisible()
 })
 
 test("IDE settings: one row per IDE, default choice and downloads", async () => {

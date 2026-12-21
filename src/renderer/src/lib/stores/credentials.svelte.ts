@@ -4,6 +4,7 @@ import type {
   SaveClaudeCodeRequest,
   SiliconHarborApi,
 } from "$shared/api"
+import { credentialIssues, credentialsPending } from "../readiness"
 import { attempt } from "./notifications.svelte"
 
 /** Settings › Credentials: the sign-ins and keys environments use. */
@@ -16,13 +17,18 @@ export class CredentialStore {
 
   /** A browser sign-in is waiting (its code may not be known yet). */
   signingIn = $derived(this.status?.github.signIn !== undefined)
+  /** Sign-ins that need attention (not while checked or signing in). */
+  issues = $derived(credentialIssues(this.status))
+  /** A sign-in is still checked (IBM Cloud answers later) or signing in. */
+  pending = $derived(credentialsPending(this.status))
 
   constructor(private readonly api: () => SiliconHarborApi) {}
 
   /**
-   * Subscribes once; every call (each time the pane opens) asks for the
-   * status, which the main process checks again when it is over 10 minutes
-   * old.
+   * Subscribes once (at app start, for the header's Ready status); every
+   * call (also each time the pane opens or the window gets the focus) asks
+   * for the status, which the main process checks again when it is over 10
+   * minutes old. No check opens a browser.
    */
   async init(): Promise<void> {
     this.unsubscribe ??= this.api().onCredentialsChanged((status) => {

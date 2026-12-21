@@ -1,11 +1,4 @@
 <script lang="ts">
-import type {
-  ArtifactoryCredential,
-  ClaudeCodeCredential,
-  GitHubCredential,
-  IbmCloudCredential,
-  RequirementStatus,
-} from "$shared/api"
 import {
   Button,
   CopyButton,
@@ -18,6 +11,12 @@ import {
   TextInput,
 } from "carbon-components-svelte"
 import { untrack } from "svelte"
+import {
+  artifactoryState as artifactoryIcon,
+  claudeCodeState as claudeCodeIcon,
+  githubState as githubIcon,
+  ibmCloudState as ibmCloudIcon,
+} from "../readiness"
 import { credentials } from "../stores"
 import { checkedAgo } from "../stores/clock.svelte"
 import { expiresIn, relativeTime } from "../view"
@@ -37,28 +36,6 @@ const artifactory = $derived(credentials.status?.artifactory)
 const ibmCloud = $derived(credentials.status?.ibmCloud)
 const claudeCode = $derived(credentials.status?.claudeCode)
 const signIn = $derived(github?.signIn)
-
-function githubIcon(g: GitHubCredential): RequirementStatus["state"] {
-  if (g.signIn) return "working"
-  if (g.state === "ok") return "ok"
-  return g.state === "unknown" || g.state === "invalid" ? "warn" : "missing"
-}
-
-function ibmCloudIcon(c: IbmCloudCredential): RequirementStatus["state"] {
-  if (c.signingIn || c.state === "waiting") return "working"
-  if (c.state === "ok") return "ok"
-  return c.state === "unknown" || c.state === "outdated" ? "warn" : "missing"
-}
-
-function artifactoryIcon(a: ArtifactoryCredential): RequirementStatus["state"] {
-  if (a.state === "ok") return "ok"
-  return a.state === "missing" ? "missing" : "warn"
-}
-
-function claudeCodeIcon(c: ClaudeCodeCredential): RequirementStatus["state"] {
-  if (c.state === "ok") return "ok"
-  return c.state === "missing" ? "missing" : "warn"
-}
 
 // Artifactory form ------------------------------------------------------
 
@@ -142,6 +119,25 @@ function cancelKey(): void {
   {#if !credentials.status}
     <InlineLoading description="Checking your sign-ins…" />
   {:else}
+    {#if credentials.issues.length > 0}
+      <InlineNotification
+        kind="warning"
+        lowContrast
+        hideCloseButton
+        title={credentials.issues.length === 1
+          ? "1 sign-in needs attention."
+          : `${credentials.issues.length} sign-ins need attention.`}
+        subtitle="Setting up or starting an environment can fail without them."
+      />
+    {:else if !credentials.pending}
+      <InlineNotification
+        kind="success"
+        lowContrast
+        hideCloseButton
+        title="You are signed in everywhere."
+        subtitle=""
+      />
+    {/if}
     {#if github}
       <section class="sh-cred" aria-labelledby="sh-cred-github" data-testid="cred-github">
         <header class="sh-cred-head">

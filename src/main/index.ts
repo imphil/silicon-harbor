@@ -232,8 +232,8 @@ function startBackend(): void {
   credentials.startSchedule()
   powerMonitor.on("resume", () => credentials.wake())
   // Keep "This computer" (and the header's Ready / issue status) current
-  // while the app stays open. Credentials are only checked on request: the
-  // IBM Cloud check may open a login in the browser.
+  // while the app stays open. Credentials are checked when the renderer asks
+  // (start, window focus, the Credentials page) and over 10 minutes old.
   setInterval(() => void requirements.check(), REQUIREMENTS_RECHECK_MS).unref()
 }
 

@@ -4,20 +4,46 @@ import {
   NotificationActionButton,
 } from "carbon-components-svelte"
 import { push } from "svelte-spa-router"
-import { requirements } from "../stores"
+import { extraCredentialIssues } from "../readiness"
+import { credentials, requirements } from "../stores"
 
+// This computer first; then the sign-ins it does not already show.
+const signIns = $derived(
+  extraCredentialIssues(
+    credentials.status,
+    requirements.issues.map((r) => r.id),
+  ),
+)
+const count = $derived(requirements.issues.length + signIns.length)
 const first = $derived(requirements.issues[0])
+const firstSignIn = $derived(signIns[0])
+
 const title = $derived.by(() => {
-  if (!first) return ""
-  if (requirements.issues.length > 1)
-    return `${requirements.issues.length} things on this computer need attention.`
-  return first.state === "missing"
-    ? `${first.title} is not installed.`
-    : `${first.title} needs a change.`
+  if (count > 1) {
+    if (signIns.length === 0)
+      return `${count} things on this computer need attention.`
+    if (!first) return `${count} sign-ins need attention.`
+    return `${count} things need attention.`
+  }
+  if (first)
+    return first.state === "missing"
+      ? `${first.title} is not installed.`
+      : `${first.title} needs a change.`
+  if (firstSignIn)
+    return firstSignIn.state === "missing"
+      ? `You are not signed in to ${firstSignIn.title}.`
+      : `Your ${firstSignIn.title} sign-in needs attention.`
+  return ""
 })
+const subtitle = $derived.by(() => {
+  if (count > 1) return ""
+  if (first) return first.detail.replace(/^Not installed\.\s*/, "")
+  return firstSignIn?.detail ?? ""
+})
+const target = $derived(first ? "/settings/computer" : "/settings/credentials")
 </script>
 
-{#if first}
+{#if count > 0}
   <div class="sh-issue-bar" data-testid="issue-bar">
     <InlineNotification
       kind="warning"
@@ -25,12 +51,10 @@ const title = $derived.by(() => {
       hideCloseButton
       fullWidth
       {title}
-      subtitle={requirements.issues.length > 1
-        ? ""
-        : first.detail.replace(/^Not installed\.\s*/, "")}
+      {subtitle}
     >
       <svelte:fragment slot="actions">
-        <NotificationActionButton on:click={() => push("/settings/computer")}>
+        <NotificationActionButton on:click={() => push(target)}>
           Fix in Settings
         </NotificationActionButton>
       </svelte:fragment>
