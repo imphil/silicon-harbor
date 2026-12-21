@@ -1,4 +1,5 @@
 import { GitHubToken } from "../credentials/github-token"
+import { LiteLlmKey } from "../credentials/litellm"
 import type { DeliveryResult, EnvironmentAccess } from "../credentials/service"
 import { type SidecarStatus, Sidecars } from "../credentials/sidecar"
 import { FakeArtifactory, FakeStore, tokensFor } from "./fake-artifactory"
@@ -70,13 +71,15 @@ export function sidecarWorld() {
   })
   const control = new FakeControl()
   const log: string[] = []
+  const litellm = new LiteLlmKey(store)
   const sidecars = new Sidecars({
     store,
     tokens,
     github,
+    litellm,
     control,
     now: () => new Date(art.clock.s * 1000),
     log: (entry) => log.push(entry),
   })
-  return { art, store, tokens, gh, github, control, sidecars, log }
+  return { art, store, tokens, gh, github, litellm, control, sidecars, log }
 }

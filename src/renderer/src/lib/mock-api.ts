@@ -266,6 +266,8 @@ function requirementsFor(
 }
 
 const ARTIFACTORY_URL = "https://eu-blue.artifactory.swg-devops.com/"
+const LITELLM_KEY_PAGE =
+  "https://ete-litellm.ai-models.vpc-int.res.ibm.com/ui/api-keys/?create=true"
 
 const MOCK_GITHUB_OK: GitHubCredential = {
   host: "github.ibm.com",
@@ -333,10 +335,19 @@ function mockCredentials(
           detail: "Not signed in.",
         }
       : MOCK_IBM_CLOUD_OK,
+    claudeCode: fresh
+      ? { url: LITELLM_KEY_PAGE, state: "missing", detail: "No key." }
+      : {
+          url: LITELLM_KEY_PAGE,
+          state: "ok",
+          detail: "Your key works.",
+          expiresAt: new Date(nowMs + 60 * DAY_MS).toISOString(),
+        },
   }
   status.github.checkedAt = checkedAt
   status.artifactory.checkedAt = checkedAt
   status.ibmCloud.checkedAt = checkedAt
+  status.claudeCode.checkedAt = checkedAt
   return status
 }
 
@@ -957,6 +968,7 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
         ibmCloud: credentials.ibmCloud.signingIn
           ? credentials.ibmCloud
           : stamp(credentials.ibmCloud),
+        claudeCode: stamp(credentials.claudeCode),
       })
     },
 
@@ -1044,6 +1056,42 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
           url: ARTIFACTORY_URL,
           state: "missing",
           detail: "Not signed in.",
+          checkedAt: iso(),
+        },
+      })
+    },
+
+    async saveClaudeCodeKey(req) {
+      await delay(600)
+      const key = req.key.trim()
+      if (!key)
+        throw new Error("Paste the key you created on the LiteLLM page.")
+      if (/\s/.test(key))
+        throw new Error("The key contains spaces. Copy it again from LiteLLM.")
+      if (key === "bad")
+        throw new Error(
+          "LiteLLM does not accept this key (HTTP 401). Copy it again, or create a new one.",
+        )
+      return setCredentials({
+        ...credentials,
+        claudeCode: {
+          url: LITELLM_KEY_PAGE,
+          state: "ok",
+          detail: "Your key works.",
+          expiresAt: new Date(now() + 90 * DAY_MS).toISOString(),
+          checkedAt: iso(),
+        },
+      })
+    },
+
+    async removeClaudeCodeKey() {
+      await delay(300)
+      return setCredentials({
+        ...credentials,
+        claudeCode: {
+          url: LITELLM_KEY_PAGE,
+          state: "missing",
+          detail: "No key.",
           checkedAt: iso(),
         },
       })

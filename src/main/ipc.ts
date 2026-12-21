@@ -42,6 +42,8 @@ export interface IpcDeps {
     | "cancelIbmCloudSignIn"
     | "saveArtifactory"
     | "removeArtifactory"
+    | "saveClaudeCode"
+    | "removeClaudeCode"
   >
   /** The last lines of the setup log (requirement checks and fixes). */
   setupLog?(lines: number): string[]
@@ -62,6 +64,11 @@ const SaveArtifactorySchema = z
   .object({
     user: z.string().max(254),
     token: z.string().max(8192),
+  })
+  .strict()
+const SaveClaudeCodeSchema = z
+  .object({
+    key: z.string().max(8192),
   })
   .strict()
 const CreateSchema = z
@@ -160,6 +167,10 @@ export function registerIpc(deps: IpcDeps): void {
     credentials().saveArtifactory(SaveArtifactorySchema.parse(req)),
   )
   on(IpcChannel.credArtifactoryRemove, () => credentials().removeArtifactory())
+  on(IpcChannel.credClaudeCodeSave, (req) =>
+    credentials().saveClaudeCode(SaveClaudeCodeSchema.parse(req)),
+  )
+  on(IpcChannel.credClaudeCodeRemove, () => credentials().removeClaudeCode())
 
   on(IpcChannel.settingsGet, (): Settings => deps.settings.get())
   on(IpcChannel.settingsUpdate, (patch) => deps.settings.update(patch))

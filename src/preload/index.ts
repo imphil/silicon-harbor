@@ -49,6 +49,8 @@ const api: SiliconHarborApi = {
   cancelIbmCloudSignIn: () => invoke(IpcChannel.credIbmCloudCancel),
   saveArtifactoryToken: (req) => invoke(IpcChannel.credArtifactorySave, req),
   removeArtifactoryToken: () => invoke(IpcChannel.credArtifactoryRemove),
+  saveClaudeCodeKey: (req) => invoke(IpcChannel.credClaudeCodeSave, req),
+  removeClaudeCodeKey: () => invoke(IpcChannel.credClaudeCodeRemove),
 
   getSettings: () => invoke(IpcChannel.settingsGet),
   updateSettings: (patch) => invoke(IpcChannel.settingsUpdate, patch),

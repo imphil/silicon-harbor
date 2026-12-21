@@ -63,7 +63,7 @@ export interface EnvironmentServiceOptions {
    */
   upCredentials?: (
     id: string,
-  ) => Promise<{ secrets: string[]; credentialProxy?: string }>
+  ) => Promise<{ secrets: string[]; credentialProxy?: string; env?: string[] }>
   /** The environment's credential sidecar, as last checked. */
   sidecar?: (id: string) => SidecarState | undefined
   /** An environment was deleted (its credentials can go). */
@@ -1069,14 +1069,19 @@ const OP_DONE: Record<OperationKind, string> = {
 }
 
 function upCredentialArgs(
-  credentials: { secrets: string[]; credentialProxy?: string } | undefined,
-): Pick<UpArgs, "secrets" | "credentialProxy"> {
+  credentials:
+    | { secrets: string[]; credentialProxy?: string; env?: string[] }
+    | undefined,
+): Pick<UpArgs, "secrets" | "credentialProxy" | "workspaceEnv"> {
   return {
     ...(credentials && credentials.secrets.length > 0
       ? { secrets: credentials.secrets }
       : {}),
     ...(credentials?.credentialProxy
       ? { credentialProxy: credentials.credentialProxy }
+      : {}),
+    ...(credentials?.env && credentials.env.length > 0
+      ? { workspaceEnv: credentials.env }
       : {}),
   }
 }

@@ -27,6 +27,7 @@ import { homedir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import type { Environment } from "../../shared/api"
+import { CLAUDE_CODE_ENV } from "../credentials/litellm"
 import { DevsyClient } from "../devsy/client"
 import { buildCliEnv } from "../devsy/env"
 import { CliRunner } from "../devsy/runner"
@@ -98,16 +99,28 @@ describe.skipIf(!enabled)(`integration: real Devsy + ${ENGINE}`, () => {
       const bin = resolve(
         process.env.SH_DEVSY_BIN ?? "resources/bin/linux-x64/devsy",
       )
-      runner = new CliRunner({
-        binaryPath: bin,
-        env: buildCliEnv({
-          hostEnv: process.env,
-          platform: process.platform,
-          homeDir: homedir(),
-          devsyHome: join(home, "devsy"),
-          extra: engineEnv,
-        }),
+      const cliEnv = buildCliEnv({
+        hostEnv: process.env,
+        platform: process.platform,
+        homeDir: homedir(),
+        devsyHome: join(home, "devsy"),
+        extra: engineEnv,
       })
+      runner = new CliRunner({ binaryPath: bin, env: cliEnv })
+      // What a shell in the environment sees of Silicon Harbor's variables.
+      const shellEnv = (id: string) =>
+        spawnSync(
+          bin,
+          [
+            "workspace",
+            "ssh",
+            id,
+            "--command",
+            "printenv ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN",
+          ],
+          { env: cliEnv, encoding: "utf8", timeout: 120_000 },
+        ).stdout.trim()
+      const expectedEnv = CLAUDE_CODE_ENV.map((a) => a.split("=")[1]).join("\n")
       const states: string[] = []
       let latest: Environment | undefined
       service = new EnvironmentService({
@@ -118,6 +131,8 @@ describe.skipIf(!enabled)(`integration: real Devsy + ${ENGINE}`, () => {
         ideOverride: "none",
         ideLaunch: "skip",
         sshConfigPath: join(home, "ssh_config"),
+        // Only the variables: no sidecar (that is sidecar-e2e.test.ts).
+        upCredentials: async () => ({ secrets: [], env: [...CLAUDE_CODE_ENV] }),
         listIntervalMs: 3_600_000,
         statusIntervalMs: 3_600_000,
         onChange: (envs) => {
@@ -162,6 +177,7 @@ describe.skipIf(!enabled)(`integration: real Devsy + ${ENGINE}`, () => {
         })
         expect(ps.stdout).toContain("dev.containers.id=")
       }
+      expect(shellEnv(id)).toBe(expectedEnv)
 
       await service.stopEnv(id)
       await until(
@@ -176,6 +192,8 @@ describe.skipIf(!enabled)(`integration: real Devsy + ${ENGINE}`, () => {
         "restarted",
         300_000,
       )
+      // The same variables again on the next up: still one value each.
+      expect(shellEnv(id)).toBe(expectedEnv)
 
       await service.delete(id)
       await until(() => service?.get(id) === null, "deleted", 120_000)

@@ -13,6 +13,12 @@
 export const GITHUB_PLACEHOLDER = "sh_placeholder_github_ibm_com"
 
 /**
+ * IBM's LiteLLM gateway (ete-litellm): as `ANTHROPIC_AUTH_TOKEN` (Claude
+ * Code sends it as a Bearer value) or any other Bearer value.
+ */
+export const LITELLM_PLACEHOLDER = "sh_placeholder_ete_litellm"
+
+/**
  * Artifactory: JWT-shaped, so the JFrog CLI takes it as an access token; the
  * placeholder text is the signature part. Header
  * `{"typ":"JWT","alg":"RS256","kid":"silicon-harbor-placeholder"}`, claims

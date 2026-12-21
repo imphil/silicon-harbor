@@ -1,9 +1,11 @@
 import type {
   ArtifactoryCredential,
+  ClaudeCodeCredential,
   CredentialsStatus,
   GitHubCredential,
   IbmCloudCredential,
   SaveArtifactoryRequest,
+  SaveClaudeCodeRequest,
 } from "../../shared/api"
 import type { SecretEntry } from "../devsy/schemas"
 import type { Host } from "../requirements/host"
@@ -32,6 +34,7 @@ import {
   icrCheck,
   icrGet,
 } from "./ibmcloud"
+import { checkLiteLlmKey, LITELLM_KEY_PAGE, type LiteLlmKey } from "./litellm"
 import { ensureMarker, MARKER_SPEC } from "./managed"
 import type { Sidecars } from "./sidecar"
 
@@ -80,6 +83,8 @@ export interface EnvironmentAccess {
 export interface UpCredentials {
   secrets: string[]
   credentialProxy?: string
+  /** `--workspace-env` assignments (placeholders only). */
+  env?: string[]
 }
 
 export interface CredentialServiceDeps {
@@ -90,6 +95,8 @@ export interface CredentialServiceDeps {
   tokens: ArtifactoryTokens
   /** The environments' credential sidecars. */
   sidecars: Sidecars
+  /** The LiteLLM key for Claude Code. */
+  litellm: LiteLlmKey
   /** Set once EnvironmentService exists. */
   environments?(): EnvironmentAccess | undefined
   /** Our bin dir (docker-credential-icr may be there, see credential-helper.ts). */
@@ -101,10 +108,10 @@ export interface CredentialServiceDeps {
 }
 
 /**
- * Settings › Credentials: the GitHub CLI sign-in, Artifactory and the IBM
- * Cloud login of docker-credential-icr, their status; and the credential
- * sidecars that bring the tokens to the environments. Values never leave
- * the main process except into Devsy.
+ * Settings › Credentials: the GitHub CLI sign-in, Artifactory, the IBM
+ * Cloud login of docker-credential-icr and the LiteLLM key for Claude Code,
+ * their status; and the credential sidecars that bring the tokens to the
+ * environments. Values never leave the main process except into Devsy.
  */
 export class CredentialService {
   private github: GitHubCredential = {
@@ -119,6 +126,11 @@ export class CredentialService {
   }
   private ibmCloud: IbmCloudCredential = {
     registry: ICR_REGISTRY,
+    state: "unknown",
+    detail: "Not checked yet.",
+  }
+  private claudeCode: ClaudeCodeCredential = {
+    url: LITELLM_KEY_PAGE,
     state: "unknown",
     detail: "Not checked yet.",
   }
@@ -150,6 +162,7 @@ export class CredentialService {
         ...(renewalError ? { renewalError } : {}),
       },
       ibmCloud: { ...this.ibmCloud },
+      claudeCode: { ...this.claudeCode },
     }
   }
 
@@ -168,7 +181,11 @@ export class CredentialService {
   check(): Promise<CredentialsStatus> {
     this.checking ??= (async () => {
       void this.checkIbmCloud(false)
-      await Promise.all([this.checkGitHub(), this.checkArtifactory()])
+      await Promise.all([
+        this.checkGitHub(),
+        this.checkArtifactory(),
+        this.checkClaudeCode(),
+      ])
       this.lastCheck = this.now()
       return this.current()
     })().finally(() => {
@@ -260,6 +277,37 @@ export class CredentialService {
     this.deps.log?.("credentials: Artifactory removed")
     await this.deliverAll()
     await this.checkArtifactory()
+    return this.current()
+  }
+
+  /**
+   * Stores the LiteLLM key for Claude Code after LiteLLM accepted it (or
+   * could not be asked: outside the IBM network the key is kept and shown
+   * as not checked). The sidecars get it at the next tick, right away.
+   */
+  async saveClaudeCode(req: SaveClaudeCodeRequest): Promise<CredentialsStatus> {
+    const key = req.key.trim()
+    if (!key) throw new Error("Paste the key you created on the LiteLLM page.")
+    if (/\s/.test(key))
+      throw new Error("The key contains spaces. Copy it again from LiteLLM.")
+    const check = await checkLiteLlmKey(key, this.checkOptions())
+    if (check.kind === "invalid")
+      throw new Error(
+        `LiteLLM does not accept this key (HTTP ${check.status}). Copy it again, or create a new one.`,
+      )
+    await this.deps.litellm.save(key)
+    this.deps.log?.("credentials: LiteLLM key saved")
+    this.setClaudeCode(claudeCodeStatus(check))
+    await this.tick()
+    return this.current()
+  }
+
+  /** Forgets the LiteLLM key; the sidecars send the placeholder again. */
+  async removeClaudeCode(): Promise<CredentialsStatus> {
+    await this.deps.litellm.remove()
+    this.deps.log?.("credentials: LiteLLM key removed")
+    this.setClaudeCode({ state: "missing", detail: "No key." })
+    await this.tick()
     return this.current()
   }
 
@@ -383,7 +431,7 @@ export class CredentialService {
    * re-create the container.
    */
   async upCredentials(id: string): Promise<UpCredentials> {
-    let prepared: { secrets: string[]; credentialProxy: string }
+    let prepared: { secrets: string[]; credentialProxy: string; env: string[] }
     try {
       prepared = await this.deps.sidecars.prepare(id)
       await ensureMarker(this.deps.secrets)
@@ -396,6 +444,7 @@ export class CredentialService {
     return {
       secrets: [...prepared.secrets, MARKER_SPEC], // last: the files are in place before it
       credentialProxy: prepared.credentialProxy,
+      env: prepared.env,
     }
   }
 
@@ -423,6 +472,46 @@ export class CredentialService {
       this.deps.log?.(
         `credentials: Artifactory ${this.artifactory.state}: ${this.artifactory.detail}`,
       )
+    this.emit()
+  }
+
+  private checkOptions() {
+    return {
+      ...(this.deps.fetch ? { fetch: this.deps.fetch } : {}),
+      ...(this.deps.log ? { log: this.deps.log } : {}),
+    }
+  }
+
+  private async checkClaudeCode(): Promise<void> {
+    let key: string | undefined
+    try {
+      key = await this.deps.litellm.key()
+    } catch (error) {
+      this.setClaudeCode({
+        state: "unknown",
+        detail: `Could not read your key from the password store: ${(error as Error).message}`,
+      })
+      return
+    }
+    if (!key) {
+      this.setClaudeCode({ state: "missing", detail: "No key." })
+      return
+    }
+    this.setClaudeCode(
+      claudeCodeStatus(await checkLiteLlmKey(key, this.checkOptions())),
+    )
+  }
+
+  private setClaudeCode(
+    next: Omit<ClaudeCodeCredential, "url" | "checkedAt">,
+  ): void {
+    this.claudeCode = {
+      url: LITELLM_KEY_PAGE,
+      ...next,
+      checkedAt: this.stamp(),
+    }
+    if (next.state === "invalid" || next.state === "unknown")
+      this.deps.log?.(`credentials: LiteLLM ${next.state}: ${next.detail}`)
     this.emit()
   }
 
@@ -570,6 +659,26 @@ export class CredentialService {
 
   private emit(): void {
     this.deps.onChange(this.current())
+  }
+}
+
+function claudeCodeStatus(
+  check: Awaited<ReturnType<typeof checkLiteLlmKey>>,
+): Omit<ClaudeCodeCredential, "url" | "checkedAt"> {
+  switch (check.kind) {
+    case "ok":
+      return {
+        state: "ok",
+        detail: "Your key works.",
+        ...(check.expiresAt ? { expiresAt: check.expiresAt } : {}),
+      }
+    case "invalid":
+      return {
+        state: "invalid",
+        detail: `LiteLLM no longer accepts your key (HTTP ${check.status}). Create a new one.`,
+      }
+    case "unknown":
+      return { state: "unknown", detail: check.detail }
   }
 }
 

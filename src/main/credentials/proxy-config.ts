@@ -5,9 +5,13 @@
  */
 
 import type { HostCertificate } from "./ca"
-import { ARTIFACTORY_PLACEHOLDER, GITHUB_PLACEHOLDER } from "./placeholders"
+import {
+  ARTIFACTORY_PLACEHOLDER,
+  GITHUB_PLACEHOLDER,
+  LITELLM_PLACEHOLDER,
+} from "./placeholders"
 
-export type ProviderId = "github" | "artifactory"
+export type ProviderId = "github" | "artifactory" | "litellm"
 
 /**
  * How a provider's real `Authorization` header is formed. A setting per
@@ -35,6 +39,13 @@ export const PROVIDERS: SidecarProvider[] = [
     id: "artifactory",
     hosts: ["eu.artifactory.swg-devops.com", "na.artifactory.swg-devops.com"],
     placeholder: ARTIFACTORY_PLACEHOLDER,
+    header: { scheme: "bearer" },
+  },
+  {
+    // IBM's LiteLLM gateway, for Claude Code (litellm.ts).
+    id: "litellm",
+    hosts: ["ete-litellm.ai-models.vpc-int.res.ibm.com"],
+    placeholder: LITELLM_PLACEHOLDER,
     header: { scheme: "bearer" },
   },
 ]

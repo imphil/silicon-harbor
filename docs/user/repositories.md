@@ -16,15 +16,16 @@ scripts and tools can use.
 
 Environments never hold the user's tokens. They hold **placeholders**: fixed strings, the same for
 every user, which tools send where they would send a token. Next to each environment runs a
-**credential sidecar**. When a request to github.ibm.com or Artifactory carries the placeholder in
-its `Authorization` header (as a `Bearer` or `token` value, or as the password of `Basic`), the
-sidecar replaces it with that environment's real token. Requests without the placeholder are passed
-on unchanged, and so is every other server, with its own certificate.
+**credential sidecar**. When a request to github.ibm.com, Artifactory or IBM's LiteLLM gateway
+carries the placeholder in its `Authorization` header (as a `Bearer` or `token` value, or as the
+password of `Basic`), the sidecar replaces it with that environment's real token. Requests without
+the placeholder are passed on unchanged, and so is every other server, with its own certificate.
 
 To read those requests, the sidecar presents certificates from a certificate authority (CA) that
 Silicon Harbor creates on each computer. The CA can only vouch for github.ibm.com,
-eu.artifactory.swg-devops.com and na.artifactory.swg-devops.com; tools reject anything else it
-signs. The environment has to trust it, see below.
+eu.artifactory.swg-devops.com, na.artifactory.swg-devops.com and
+ete-litellm.ai-models.vpc-int.res.ibm.com; tools reject anything else it signs. The environment has
+to trust it, see below.
 
 Each environment gets its own Artifactory token, valid for 30 minutes and renewed while
 it runs. A placeholder copied out of an environment is worthless, and so is a token after it
@@ -45,6 +46,26 @@ eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InNpbGljb24taGFyYm9yLXBsYWNlaG9sZGVy
 ```
 
 The Artifactory placeholder looks like an access token (a JWT) so that the JFrog CLI accepts it.
+
+IBM's LiteLLM gateway (ete-litellm.ai-models.vpc-int.res.ibm.com), as a `Bearer` value:
+
+```text
+sh_placeholder_ete_litellm
+```
+
+### Claude Code
+
+Every environment has these variables in its shells, so Claude Code works through the gateway with
+the user's key without any setup in the repository:
+
+| Variable               | Value                                               |
+| ---------------------- | --------------------------------------------------- |
+| `ANTHROPIC_BASE_URL`   | `https://ete-litellm.ai-models.vpc-int.res.ibm.com` |
+| `ANTHROPIC_AUTH_TOKEN` | `sh_placeholder_ete_litellm`                        |
+
+Claude Code must trust the CA: the [reference script](#trust-the-certificate-authority) adds it to
+the system store, which Claude Code reads. Don't set `ANTHROPIC_API_KEY` in the image or in
+`devcontainer.json`.
 
 ## Files in /run/secrets
 

@@ -49,6 +49,21 @@ After updating Silicon Harbor, an environment that was already running says on i
 once; your files in the repository are kept, changes elsewhere in the container are not.
 ```
 
+## Claude Code
+
+Claude Code in your environments uses IBM's LiteLLM gateway with a key of yours. LiteLLM works
+only in the IBM network.
+
+1. Open
+   [LiteLLM's key page](https://ete-litellm.ai-models.vpc-int.res.ibm.com/ui/api-keys/?create=true)
+   and sign in with your w3id.
+2. Create a key named **Silicon Harbor**.
+3. Copy the key and paste it into Silicon Harbor, then click **Save**.
+
+Silicon Harbor checks the key with LiteLLM first. Then run `claude` in a terminal of any of your
+environments, or use Claude Code in your IDE: it is set up already. **Use another key** replaces
+the key, **Remove key** removes it; your environments get the new state within a minute.
+
 ## For repository maintainers
 
 How the sign-ins reach the tools in an environment, and what a repository's image needs for it:

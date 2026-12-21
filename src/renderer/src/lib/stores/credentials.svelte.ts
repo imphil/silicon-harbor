@@ -1,11 +1,12 @@
 import type {
   CredentialsStatus,
   SaveArtifactoryRequest,
+  SaveClaudeCodeRequest,
   SiliconHarborApi,
 } from "$shared/api"
 import { attempt } from "./notifications.svelte"
 
-/** Settings › Credentials: the GitHub CLI sign-in and the Artifactory token. */
+/** Settings › Credentials: the sign-ins and keys environments use. */
 export class CredentialStore {
   status = $state<CredentialsStatus | null>(null)
   checking = $state(false)
@@ -92,6 +93,27 @@ export class CredentialStore {
   async removeArtifactory(): Promise<void> {
     const status = await attempt("Could not remove the token", () =>
       this.api().removeArtifactoryToken(),
+    )
+    if (status) this.status = status
+  }
+
+  /** True when saved (errors are shown as a notification). */
+  async saveClaudeCode(req: SaveClaudeCodeRequest): Promise<boolean> {
+    this.saving = true
+    try {
+      const status = await attempt("Could not save the key", () =>
+        this.api().saveClaudeCodeKey(req),
+      )
+      if (status) this.status = status
+      return status !== undefined
+    } finally {
+      this.saving = false
+    }
+  }
+
+  async removeClaudeCode(): Promise<void> {
+    const status = await attempt("Could not remove the key", () =>
+      this.api().removeClaudeCodeKey(),
     )
     if (status) this.status = status
   }

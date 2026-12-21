@@ -25,6 +25,7 @@ import {
   ghToken,
 } from "./credentials/github.js"
 import { GitHubToken } from "./credentials/github-token.js"
+import { LiteLlmKey } from "./credentials/litellm.js"
 import { CredentialService } from "./credentials/service.js"
 import { Sidecars } from "./credentials/sidecar.js"
 import { DevsyClient } from "./devsy/client.js"
@@ -155,10 +156,12 @@ function startBackend(): void {
     login: () => ghLogin(host),
     log: (entry) => setupLog.write(entry),
   })
+  const litellm = new LiteLlmKey(client)
   const sidecars = new Sidecars({
     store: client,
     tokens,
     github: githubToken,
+    litellm,
     control: {
       status: (id) => client.credentialStatus(id),
       sync: (id, secret) => client.credentialSync(id, secret),
@@ -171,6 +174,7 @@ function startBackend(): void {
     signIn: gitHubSignIn,
     tokens,
     sidecars,
+    litellm,
     environments: () => environments ?? undefined,
     binDir,
     log: (entry) => setupLog.write(entry),

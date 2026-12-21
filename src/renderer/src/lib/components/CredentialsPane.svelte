@@ -1,6 +1,7 @@
 <script lang="ts">
 import type {
   ArtifactoryCredential,
+  ClaudeCodeCredential,
   GitHubCredential,
   IbmCloudCredential,
   RequirementStatus,
@@ -19,7 +20,7 @@ import {
 import { untrack } from "svelte"
 import { credentials } from "../stores"
 import { checkedAgo } from "../stores/clock.svelte"
-import { relativeTime } from "../view"
+import { expiresIn, relativeTime } from "../view"
 import RequirementIcon from "./RequirementIcon.svelte"
 
 /** Settings › Credentials: what environments can sign in with, and its state. */
@@ -34,6 +35,7 @@ $effect(() => {
 const github = $derived(credentials.status?.github)
 const artifactory = $derived(credentials.status?.artifactory)
 const ibmCloud = $derived(credentials.status?.ibmCloud)
+const claudeCode = $derived(credentials.status?.claudeCode)
 const signIn = $derived(github?.signIn)
 
 function githubIcon(g: GitHubCredential): RequirementStatus["state"] {
@@ -51,6 +53,11 @@ function ibmCloudIcon(c: IbmCloudCredential): RequirementStatus["state"] {
 function artifactoryIcon(a: ArtifactoryCredential): RequirementStatus["state"] {
   if (a.state === "ok") return "ok"
   return a.state === "missing" ? "missing" : "warn"
+}
+
+function claudeCodeIcon(c: ClaudeCodeCredential): RequirementStatus["state"] {
+  if (c.state === "ok") return "ok"
+  return c.state === "missing" ? "missing" : "warn"
 }
 
 // Artifactory form ------------------------------------------------------
@@ -91,6 +98,33 @@ function cancelEdit(): void {
   editing = false
   token = ""
   userTouched = false
+}
+
+// Claude Code form ------------------------------------------------------
+
+let editingKey = $state(false)
+let key = $state("")
+
+const showKeyForm = $derived(
+  claudeCode !== undefined &&
+    (claudeCode.state === "missing" ||
+      claudeCode.state === "invalid" ||
+      editingKey),
+)
+const keyStored = $derived(
+  claudeCode !== undefined && claudeCode.state !== "missing",
+)
+
+async function saveKey(): Promise<void> {
+  if (await credentials.saveClaudeCode({ key })) {
+    key = ""
+    editingKey = false
+  }
+}
+
+function cancelKey(): void {
+  editingKey = false
+  key = ""
 }
 </script>
 
@@ -279,6 +313,74 @@ function cancelEdit(): void {
           </div>
         {/if}
         <p class="sh-muted sh-small">{checkedAgo(ibmCloud.checkedAt, relativeTime)}</p>
+      </section>
+    {/if}
+
+    {#if claudeCode}
+      <section class="sh-cred" aria-labelledby="sh-cred-claude" data-testid="cred-claude-code">
+        <header class="sh-cred-head">
+          <RequirementIcon state={claudeCodeIcon(claudeCode)} />
+          <h3 id="sh-cred-claude">Claude Code</h3>
+        </header>
+
+        <p>
+          {claudeCode.detail}
+          {#if claudeCode.state === "ok" && claudeCode.expiresAt}
+            It {expiresIn(claudeCode.expiresAt)}.
+          {/if}
+        </p>
+        <p class="sh-muted sh-small">
+          Claude Code in your environments uses IBM's LiteLLM gateway with this key.
+        </p>
+
+        {#if showKeyForm}
+          <div class="sh-form">
+            <p>Create a key on LiteLLM, which works only in the IBM network:</p>
+            <OrderedList>
+              <ListItem>
+                Open <Link href={claudeCode.url} target="_blank" rel="noreferrer">LiteLLM</Link>
+                and sign in with your w3id.
+              </ListItem>
+              <ListItem>Create a key named <strong>Silicon Harbor</strong>.</ListItem>
+              <ListItem>Copy the key that is shown and paste it below.</ListItem>
+            </OrderedList>
+            <PasswordInput
+              labelText="Key"
+              placeholder="Paste the key"
+              bind:value={key}
+              hidePasswordLabel="Hide key"
+              showPasswordLabel="Show key"
+            />
+            <div class="sh-buttons">
+              <Button
+                kind="primary"
+                size="small"
+                disabled={credentials.saving || key.trim() === ""}
+                on:click={saveKey}
+              >
+                {credentials.saving ? "Checking…" : "Save"}
+              </Button>
+              {#if editingKey}
+                <Button kind="ghost" size="small" on:click={cancelKey}>Cancel</Button>
+              {/if}
+              {#if keyStored && !editingKey}
+                <Button kind="danger-ghost" size="small" on:click={() => credentials.removeClaudeCode()}>
+                  Remove key
+                </Button>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class="sh-buttons">
+            <Button kind="ghost" size="small" on:click={() => (editingKey = true)}>
+              Use another key
+            </Button>
+            <Button kind="danger-ghost" size="small" on:click={() => credentials.removeClaudeCode()}>
+              Remove key
+            </Button>
+          </div>
+        {/if}
+        <p class="sh-muted sh-small">{checkedAgo(claudeCode.checkedAt, relativeTime)}</p>
       </section>
     {/if}
   {/if}

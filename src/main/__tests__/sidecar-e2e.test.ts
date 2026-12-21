@@ -32,6 +32,7 @@ import {
 import { createCa, issueHostCertificate } from "../credentials/ca"
 import { GitHubSignIn } from "../credentials/github"
 import { GitHubToken } from "../credentials/github-token"
+import { LiteLlmKey } from "../credentials/litellm"
 import {
   ARTIFACTORY_PLACEHOLDER,
   GITHUB_PLACEHOLDER,
@@ -280,6 +281,7 @@ describe.skipIf(!enabled)(
         store: client,
         tokens,
         github,
+        litellm: new LiteLlmKey(client),
         control: {
           status: (id) => client.credentialStatus(id),
           sync: (id, secret) => client.credentialSync(id, secret),
@@ -294,6 +296,7 @@ describe.skipIf(!enabled)(
         signIn: new GitHubSignIn({ host, onChange: () => {} }),
         tokens,
         sidecars,
+        litellm: new LiteLlmKey(client),
         environments: () => environments,
         binDir: join(work, "bin"),
         fetch: art.fetch as typeof fetch,

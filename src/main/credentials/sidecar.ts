@@ -7,7 +7,7 @@
  * - the CA (root and name-constrained intermediate) and the sidecars' host
  *   certificate, renewed before they expire;
  * - per environment, its configuration (SH_PROXY_WS_<ID>) and its own
- *   Artifactory token; gh's token is the same for all;
+ *   Artifactory token; gh's token and the LiteLLM key are the same for all;
  * - delivery: `devsy workspace credential sync` when a token changed or a
  *   sidecar waits for its tokens, a quiet `up` when its configuration
  *   changed.
@@ -32,6 +32,7 @@ import {
   issueHostCertificate,
 } from "./ca"
 import { GITHUB_SECRET, type GitHubToken } from "./github-token"
+import { CLAUDE_CODE_ENV, LITELLM_SECRET, type LiteLlmKey } from "./litellm"
 import { ARTIFACTORY_PLACEHOLDER, GITHUB_PLACEHOLDER } from "./placeholders"
 import { mountSpec, type ProviderStore, readSecret } from "./provider"
 import {
@@ -71,6 +72,7 @@ export interface SidecarsDeps {
   store: ProviderStore
   tokens: ArtifactoryTokens
   github: GitHubToken
+  litellm: LiteLlmKey
   control: SidecarControl
   /** The environments' network; default Devsy's own (tests use their own). */
   network?: string
@@ -90,6 +92,8 @@ export interface UpCredentials {
   secrets: string[]
   /** `--credential-proxy`. */
   credentialProxy: string
+  /** `--workspace-env` assignments (placeholders only, never tokens). */
+  env: string[]
 }
 
 export interface TickResult {
@@ -148,6 +152,7 @@ export class Sidecars {
     return {
       secrets: await this.mounts(),
       credentialProxy: proxySecret(workspaceId),
+      env: [...CLAUDE_CODE_ENV],
     }
   }
 
@@ -293,10 +298,13 @@ export class Sidecars {
     const github =
       (await readSecret(this.deps.store, GITHUB_SECRET)) ??
       noCredential(provider("github"))
+    const litellm = await this.deps.litellm.header()
     const digest = createHash("sha256")
       .update(github)
       .update("\0")
       .update(artifactory)
+      .update("\0")
+      .update(litellm)
       .digest("hex")
     return { digest }
   }
@@ -318,6 +326,7 @@ export class Sidecars {
         credentials: {
           github: GITHUB_SECRET,
           artifactory: workspaceSecret(workspaceId),
+          litellm: LITELLM_SECRET,
         },
         ...(this.deps.network ? { network: this.deps.network } : {}),
         ...(this.deps.upstreamCAs

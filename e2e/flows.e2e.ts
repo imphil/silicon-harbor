@@ -248,7 +248,7 @@ test("IDE settings: one row per IDE, default choice and downloads", async () => 
     })
 })
 
-test("Credentials: GitHub sign-in with a one-time code, then an Artifactory token", async () => {
+test("Credentials: GitHub sign-in with a one-time code, an Artifactory token, a LiteLLM key", async () => {
   const page = await openMock(launched, { route: "/settings/computer" })
   await page
     .getByTestId("requirement-git-credentials")
@@ -311,6 +311,19 @@ test("Credentials: GitHub sign-in with a one-time code, then an Artifactory toke
   await expect(ibmCloud).toContainText("Signed in as jane.doe@ibm.com.", {
     timeout: 10_000,
   })
+  // Claude Code: a key from LiteLLM, checked before it is kept.
+  const claude = page.getByTestId("cred-claude-code")
+  await expect(claude).toContainText("No key.")
+  await expect(claude.getByRole("link", { name: "LiteLLM" })).toHaveAttribute(
+    "href",
+    "https://ete-litellm.ai-models.vpc-int.res.ibm.com/ui/api-keys/?create=true",
+  )
+  await claude.getByLabel("Key", { exact: true }).fill("sk-abc123")
+  await claude.getByRole("button", { name: "Save" }).click()
+  await expect(claude).toContainText("Your key works. It expires in 90 days.")
+  await expect(
+    claude.getByRole("button", { name: "Use another key" }),
+  ).toBeVisible()
   await expect(page.getByTestId("github-checked")).toContainText("Checked")
   if (process.env.SH_SCREENSHOT_DIR)
     await page.screenshot({

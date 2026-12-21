@@ -130,6 +130,11 @@ export interface UpArgs {
    */
   credentialProxy?: string
   /**
+   * --workspace-env KEY=VALUE: variables in the environment's shells (Devsy's
+   * env file). Visible in the process list: never a token.
+   */
+  workspaceEnv?: string[]
+  /**
    * --wait-for (our Devsy fork): run the lifecycle hooks up to this one
    * before `up` returns, while the forwarded Git and GitHub CLI credentials
    * are reachable.
@@ -198,6 +203,8 @@ export class DevsyClient {
     for (const secret of args.secrets ?? []) cliArgs.push("--secret", secret)
     if (args.credentialProxy)
       cliArgs.push("--credential-proxy", args.credentialProxy)
+    for (const env of args.workspaceEnv ?? [])
+      cliArgs.push("--workspace-env", env)
     if (args.waitFor) cliArgs.push("--wait-for", args.waitFor)
     cliArgs.push("--detach")
     return parseJson(await this.run(cliArgs, 60_000), TaskEnvelopeSchema)

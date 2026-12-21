@@ -49,11 +49,12 @@ describe("placeholders", () => {
 })
 
 describe("proxy configuration", () => {
-  it("intercepts github.ibm.com and both Artifactory hosts", () => {
+  it("intercepts github.ibm.com, both Artifactory hosts and IBM's LiteLLM", () => {
     expect(INTERCEPTED_HOSTS).toEqual([
       "github.ibm.com",
       "eu.artifactory.swg-devops.com",
       "na.artifactory.swg-devops.com",
+      "ete-litellm.ai-models.vpc-int.res.ibm.com",
     ])
   })
 

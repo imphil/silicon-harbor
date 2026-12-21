@@ -10,13 +10,15 @@ Code: `src/main/credentials/` (main process), `CredentialsPane.svelte` (renderer
 
 Environments hold placeholders, never tokens. Devsy (fork, phw.11) runs a credential sidecar per environment
 (`devsy workspace up --credential-proxy <secret>`): a holder container that owns the network namespace the dev
-container joins, an Envoy proxy that terminates TLS for github.ibm.com and both Artifactory hosts and swaps the
-placeholder in `Authorization` for the environment's real header, and a redirect rule for outbound TCP 443. Design
+container joins, an Envoy proxy that terminates TLS for github.ibm.com, both Artifactory hosts and IBM's LiteLLM
+gateway and swaps the placeholder in `Authorization` for the environment's real header, and a redirect rule for
+outbound TCP 443. Design
 and Devsy's side: [](credential-sidecar-plan.md); measurements: [](spikes/credential-sidecar.md).
 
 | Module            | Role                                                                                                     |
 | ----------------- | -------------------------------------------------------------------------------------------------------- |
-| `placeholders.ts` | The two published placeholders (constants; never change them).                                           |
+| `placeholders.ts` | The published placeholders (constants; never change them).                                               |
+| `litellm.ts`      | The LiteLLM key for Claude Code: check, store, the variables every environment gets.                     |
 | `proxy-config.ts` | Intercepted hosts per provider, header format per provider, network, host name, Devsy's config format.   |
 | `ca.ts`           | The CA (root and name-constrained intermediate) and the sidecars' host certificate.                      |
 | `sidecar.ts`      | `Sidecars`: keeps CA, configurations and tokens in Devsy's store; delivers to running sidecars.          |
@@ -47,6 +49,7 @@ issued for another host.
 | `SH_GITHUB_AUTH`             | `Basic base64(<login>:<gh token>)`, or `Bearer <placeholder>` when signed out   | –                             |
 | `SH_ARTIFACTORY_WS_<ID>`     | `Bearer <environment's token>`, or `Bearer <placeholder>` when not set up       | –                             |
 | `SH_ARTIFACTORY_PARENT`      | the parent token                                                                | –                             |
+| `SH_LITELLM_AUTH`            | `Bearer <LiteLLM key>`, or `Bearer <placeholder>` without a key                 | –                             |
 | `SH_PLACEHOLDER_GITHUB`      | the github.ibm.com placeholder (while signed in)                                | `GITHUB_IBM_COM_TOKEN`        |
 | `SH_PLACEHOLDER_ARTIFACTORY` | the Artifactory placeholder (while set up)                                      | `ARTIFACTORY_TOKEN`           |
 | `SH_IBM_USER`                | the w3id                                                                        | `IBM_USER`                    |
@@ -76,6 +79,7 @@ issued for another host.
 | Every `up` (create, start, rebuild, quiet)                                 | `Sidecars.prepare`: CA and host certificate current, the environment's token renewed if due, its configuration stored; flags `--credential-proxy SH_PROXY_WS_<ID>` and the mounts. Devsy writes the tokens into the sidecar itself. |
 | Every minute (`tick`), 10 s after start, after wake-up                     | For each running environment: `credential status`; renew its token at half-life; configuration changed or sidecar stopped → quiet `up`; a token changed (by digest) or sidecar `waiting` → `credential sync`.                       |
 | Sign-in or sign-out, Artifactory set up, w3id changed, Artifactory removed | Mounts may change: a quiet `up` of every running environment that has a sidecar.                                                                                                                                                    |
+| LiteLLM key saved or removed                                               | Only a value changes: the next tick, right away, runs `credential sync`.                                                                                                                                                            |
 | Environment deleted                                                        | Its tokens revoked (by description), `SH_PROXY_WS_<ID>` and `SH_ARTIFACTORY_WS_<ID>` deleted.                                                                                                                                       |
 | Hourly, once the environment list has loaded                               | The same for environments deleted outside Silicon Harbor.                                                                                                                                                                           |
 
@@ -183,6 +187,29 @@ opens the IBM Cloud login in the browser when it has no valid token.
   under This computer, which installs the pinned release.
 - **When:** checks run with the other credentials, when the pane opens (and the last check is over 10 minutes old)
   or on "Check again". The login in the browser only ever starts from the user's click.
+
+## Claude Code (LiteLLM)
+
+Claude Code in environments goes through IBM's LiteLLM gateway, `ete-litellm.ai-models.vpc-int.res.ibm.com`, which
+is reachable only in the IBM network. The user creates a key on its page
+(<https://ete-litellm.ai-models.vpc-int.res.ibm.com/ui/api-keys/?create=true>; `ete-litellm.bx.cloud9.ibm.com`
+redirects there) and pastes it into the pane once. Code: `litellm.ts`.
+
+- **Every `up`** passes `--workspace-env ANTHROPIC_BASE_URL=https://ete-litellm.ai-models.vpc-int.res.ibm.com` and
+  `--workspace-env ANTHROPIC_AUTH_TOKEN=sh_placeholder_ete_litellm`. Devsy writes them into the environment's env
+  file, which its agent applies to every SSH session, so IDE terminals and the IDE's Claude Code extension see them.
+  Devsy merges the file and never removes a variable, so both are set whether or not a key is: without one, the
+  sidecar sends the placeholder, LiteLLM answers 401 and Claude Code shows it. `ANTHROPIC_AUTH_TOKEN` (not
+  `ANTHROPIC_API_KEY`) because Claude Code sends it as `Authorization: Bearer` and takes it without asking.
+- **The sidecar** swaps the placeholder for `SH_LITELLM_AUTH`, the user's key itself: Silicon Harbor creates no keys
+  of its own. Its Envoy route has no timeout (`timeout: 0s`), so long streamed answers aren't cut off.
+- **TLS:** Claude Code trusts the operating system's store as well as its own (`CLAUDE_CODE_CERT_STORE`, default
+  `bundled,system`), so the CA added by the repository's `secrets-changed.sh` is enough; otherwise
+  `NODE_EXTRA_CA_CERTS`.
+- **Check:** `GET /v1/models` with the key: 200 works, 401/403 rejected (also an expired key), anything else or no
+  answer "not checked". Then `GET /key/info` (the calling key's row) for `info.expires`; a key limited to model calls
+  may not get it, and nothing is shown then. A key is checked before it is stored; one LiteLLM rejects is not kept,
+  one that can't be checked (outside the IBM network) is.
 
 ## How current the states are
 

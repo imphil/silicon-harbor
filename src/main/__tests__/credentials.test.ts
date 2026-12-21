@@ -18,14 +18,54 @@ import {
   parseAccount,
 } from "../credentials/ibmcloud"
 import {
+  CLAUDE_CODE_ENV,
+  checkLiteLlmKey,
+  LITELLM_API_URL,
+  LITELLM_CHECK_URL,
+  LITELLM_KEY_INFO_URL,
+  LiteLlmKey,
+} from "../credentials/litellm"
+import {
   ARTIFACTORY_PLACEHOLDER,
   GITHUB_PLACEHOLDER,
+  LITELLM_PLACEHOLDER,
 } from "../credentials/placeholders"
 import { type ProxyConfig, proxySecret } from "../credentials/proxy-config"
 import { CredentialService } from "../credentials/service"
 import { FakeArtifactory, FakeStore, jwt, tokensFor } from "./fake-artifactory"
 import { FakeHost, type FakeProcess, fail, ok } from "./fake-host"
 import { FakeEnvironments, sidecarWorld } from "./fake-sidecar"
+
+/** IBM's LiteLLM gateway: the keys it accepts, and when each expires. */
+class FakeLiteLlm {
+  keys = new Map<string, { expires: string | null }>()
+  offline = false
+  /** /key/info refused, as for keys limited to model calls. */
+  noKeyInfo = false
+  requests: string[] = []
+
+  async fetch(url: string, init?: RequestInit): Promise<Response> {
+    this.requests.push(url)
+    if (this.offline)
+      throw new TypeError("fetch failed", { cause: new Error("ETIMEDOUT") })
+    const auth = new Headers(init?.headers).get("authorization") ?? ""
+    const key = this.keys.get(auth.replace(/^Bearer /, ""))
+    if (!key)
+      return Response.json(
+        {
+          error: {
+            message: "Authentication Error, Invalid proxy server token passed.",
+          },
+        },
+        { status: 401 },
+      )
+    if (url === LITELLM_CHECK_URL)
+      return Response.json({ data: [{ id: "claude-sonnet-4-6" }] })
+    if (url === LITELLM_KEY_INFO_URL && !this.noKeyInfo)
+      return Response.json({ key: "x", info: { expires: key.expires } })
+    return Response.json({ error: "not allowed" }, { status: 403 })
+  }
+}
 
 const GH = "/usr/bin/gh"
 const BIN_DIR = "/home/dev/.local/bin"
@@ -288,6 +328,38 @@ describe("Artifactory token check", () => {
   })
 })
 
+describe("LiteLLM key check", () => {
+  it("accepts a key LiteLLM accepts and reads its expiry when LiteLLM tells", async () => {
+    const lite = new FakeLiteLlm()
+    lite.keys.set("sk-a", { expires: "2027-01-31T12:00:00+00:00" })
+    const opts = { fetch: lite.fetch.bind(lite) as unknown as typeof fetch }
+    expect(await checkLiteLlmKey("sk-a", opts)).toEqual({
+      kind: "ok",
+      expiresAt: "2027-01-31T12:00:00.000Z",
+    })
+    lite.noKeyInfo = true // keys limited to model calls
+    expect(await checkLiteLlmKey("sk-a", opts)).toEqual({ kind: "ok" })
+  })
+
+  it("tells a rejected key from an unreachable LiteLLM, and never logs the key", async () => {
+    const log: string[] = []
+    const answer = (status: number) =>
+      vi.fn(async () => new Response("{}", { status }))
+    expect(
+      await checkLiteLlmKey("sk-secret", {
+        fetch: answer(401),
+        log: (e) => log.push(e),
+      }),
+    ).toEqual({ kind: "invalid", status: 401 })
+    expect(await checkLiteLlmKey("sk-secret", { fetch: answer(502) })).toEqual({
+      kind: "unknown",
+      detail: "LiteLLM answered HTTP 502.",
+    })
+    expect(log.join("\n")).toContain("HTTP 401")
+    expect(log.join("\n")).not.toContain("sk-secret")
+  })
+})
+
 describe("credential service", () => {
   const USER = "dev@ibm.com"
   const DAY = 24 * 60 * 60
@@ -299,22 +371,27 @@ describe("credential service", () => {
     const envs = new FakeEnvironments()
     const changes: CredentialsStatus[] = []
     const signIn = new GitHubSignIn({ host, onChange: () => {} })
+    const lite = new FakeLiteLlm()
     const creds = new CredentialService({
       host,
       secrets: world.store,
       signIn,
       tokens: world.tokens,
       sidecars: world.sidecars,
+      litellm: world.litellm,
       environments: () => envs,
       binDir: BIN_DIR,
-      fetch: world.art.fetch as typeof fetch,
+      fetch: ((url: string | URL | Request, init?: RequestInit) =>
+        String(url).startsWith(LITELLM_API_URL)
+          ? lite.fetch(String(url), init)
+          : world.art.fetch(url as string, init)) as typeof fetch,
       onChange: (s) => changes.push(s),
       now: () => world.art.clock.s * 1000,
     })
     envs.onUp = async (id) => {
       await creds.upCredentials(id)
     }
-    return { host, creds, changes, envs, ...world }
+    return { host, creds, changes, envs, lite, ...world }
   }
 
   function config(store: FakeStore, id: string): ProxyConfig {
@@ -347,6 +424,10 @@ describe("credential service", () => {
         "SH_MANAGED,type=mount,target=CREDENTIALS_MANAGED",
       ],
       credentialProxy: "SH_PROXY_WS_MY_WS",
+      env: [
+        "ANTHROPIC_BASE_URL=https://ete-litellm.ai-models.vpc-int.res.ibm.com",
+        `ANTHROPIC_AUTH_TOKEN=${LITELLM_PLACEHOLDER}`,
+      ],
     })
     expect(store.values.get("SH_PLACEHOLDER_GITHUB")).toBe(GITHUB_PLACEHOLDER)
     expect(store.values.get("SH_CA")).toContain("BEGIN CERTIFICATE")
@@ -358,7 +439,12 @@ describe("credential service", () => {
       ["github.ibm.com", "SH_GITHUB_AUTH"],
       ["eu.artifactory.swg-devops.com", "SH_ARTIFACTORY_WS_MY_WS"],
       ["na.artifactory.swg-devops.com", "SH_ARTIFACTORY_WS_MY_WS"],
+      ["ete-litellm.ai-models.vpc-int.res.ibm.com", "SH_LITELLM_AUTH"],
     ])
+    // No LiteLLM key: the sidecar sends the placeholder, which LiteLLM rejects.
+    expect(store.values.get("SH_LITELLM_AUTH")).toBe(
+      `Bearer ${LITELLM_PLACEHOLDER}`,
+    )
     expect(cfg.hosts[1]?.placeholder).toBe(ARTIFACTORY_PLACEHOLDER)
     // gh's token as Basic with the login; Artifactory not set up: its placeholder.
     expect(store.values.get("SH_GITHUB_AUTH")).toBe(BASIC)
@@ -574,6 +660,86 @@ describe("credential service", () => {
     )
   })
 
+  it("saves a LiteLLM key LiteLLM accepts and syncs it to running sidecars", async () => {
+    const { creds, lite, envs, control, store } = service()
+    lite.keys.set("sk-good", { expires: "2027-03-01T00:00:00Z" })
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
+    const status = await creds.saveClaudeCode({ key: " sk-good\n" })
+    expect(status.claudeCode).toMatchObject({
+      url: "https://ete-litellm.ai-models.vpc-int.res.ibm.com/ui/api-keys/?create=true",
+      state: "ok",
+      detail: "Your key works.",
+      expiresAt: "2027-03-01T00:00:00.000Z",
+    })
+    expect(store.values.get("SH_LITELLM_AUTH")).toBe("Bearer sk-good")
+    // Only the value changed: a sync, no new container configuration.
+    expect(control.syncs).toEqual(["ws SH_PROXY_WS_WS"])
+    expect(envs.ups).toEqual([])
+    // The mounts and variables don't depend on the key.
+    expect((await creds.upCredentials("ws")).env).toEqual(CLAUDE_CODE_ENV)
+  })
+
+  it("rejects a key LiteLLM rejects, a key with spaces, or none, and keeps nothing", async () => {
+    const { creds, store } = service()
+    await expect(creds.saveClaudeCode({ key: "sk-revoked" })).rejects.toThrow(
+      "LiteLLM does not accept this key (HTTP 401). Copy it again, or create a new one.",
+    )
+    await expect(creds.saveClaudeCode({ key: "sk a" })).rejects.toThrow(
+      "The key contains spaces.",
+    )
+    await expect(creds.saveClaudeCode({ key: "  " })).rejects.toThrow(
+      "Paste the key you created on the LiteLLM page.",
+    )
+    expect(store.values.get("SH_LITELLM_AUTH")).toBeUndefined()
+  })
+
+  it("keeps a key it could not check outside the IBM network, and says so", async () => {
+    const { creds, lite, store } = service()
+    lite.offline = true
+    const status = await creds.saveClaudeCode({ key: "sk-good" })
+    expect(status.claudeCode).toMatchObject({
+      state: "unknown",
+      detail:
+        "Could not reach LiteLLM (ETIMEDOUT). It is only reachable in the IBM network.",
+    })
+    expect(store.values.get("SH_LITELLM_AUTH")).toBe("Bearer sk-good")
+  })
+
+  it("checks the key with the other credentials; a revoked one needs a new key", async () => {
+    const { creds, lite } = service()
+    expect((await creds.check()).claudeCode).toMatchObject({
+      state: "missing",
+      detail: "No key.",
+    })
+    expect(lite.requests).toEqual([]) // nothing to ask without a key
+    lite.keys.set("sk-good", { expires: null })
+    await creds.saveClaudeCode({ key: "sk-good" })
+    expect((await creds.check()).claudeCode).toEqual(
+      expect.not.objectContaining({ expiresAt: expect.anything() }),
+    )
+    lite.keys.delete("sk-good")
+    expect((await creds.check()).claudeCode).toMatchObject({
+      state: "invalid",
+      detail:
+        "LiteLLM no longer accepts your key (HTTP 401). Create a new one.",
+    })
+  })
+
+  it("removes the key: the sidecars send the placeholder again", async () => {
+    const { creds, lite, envs, control, store } = service()
+    lite.keys.set("sk-good", { expires: null })
+    envs.runningIds = ["ws"]
+    await creds.upCredentials("ws")
+    await creds.saveClaudeCode({ key: "sk-good" })
+    const status = await creds.removeClaudeCode()
+    expect(status.claudeCode).toMatchObject({ state: "missing" })
+    expect(store.values.get("SH_LITELLM_AUTH")).toBe(
+      `Bearer ${LITELLM_PLACEHOLDER}`,
+    )
+    expect(control.syncs).toHaveLength(2)
+  })
+
   it("shows a signed-out GitHub CLI without asking github.ibm.com", async () => {
     const { creds, host } = service()
     delete host.files[HOSTS]
@@ -675,6 +841,7 @@ describe("IBM Cloud (docker-credential-icr)", () => {
       secrets: new FakeStore(),
       tokens: tokensFor(new FakeStore(), new FakeArtifactory()).tokens,
       sidecars: sidecarWorld().sidecars,
+      litellm: new LiteLlmKey(new FakeStore()),
       signIn: new GitHubSignIn({ host, onChange: () => {} }),
       binDir: BIN_DIR,
       fetch: vi.fn(async () => new Response("", { status: 200 })),
@@ -805,6 +972,7 @@ describe("IBM Cloud (docker-credential-icr)", () => {
       secrets: new FakeStore(),
       tokens: tokensFor(new FakeStore(), new FakeArtifactory()).tokens,
       sidecars: sidecarWorld().sidecars,
+      litellm: new LiteLlmKey(new FakeStore()),
       signIn: new GitHubSignIn({ host, onChange: () => {} }),
       binDir: BIN_DIR,
       onChange: (s) => changes.push(s),
@@ -826,6 +994,7 @@ describe("credential freshness", () => {
       secrets: new FakeStore(),
       tokens: tokensFor(new FakeStore(), new FakeArtifactory()).tokens,
       sidecars: sidecarWorld().sidecars,
+      litellm: new LiteLlmKey(new FakeStore()),
       signIn: new GitHubSignIn({ host, onChange: () => {} }),
       binDir: BIN_DIR,
       fetch: vi.fn(async () => new Response("", { status: 200 })),

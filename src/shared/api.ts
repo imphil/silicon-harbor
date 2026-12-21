@@ -280,10 +280,38 @@ export interface IbmCloudCredential {
   checkedAt?: string
 }
 
+/**
+ * Claude Code in environments: the user's key for IBM's LiteLLM gateway,
+ * which the environments' sidecars send in place of their placeholder.
+ */
+export interface ClaudeCodeCredential {
+  /** The LiteLLM page where the user creates a key. */
+  url: string
+  state:
+    | "ok"
+    /** No key stored. */
+    | "missing"
+    /** Stored, but LiteLLM rejects it (revoked or expired). */
+    | "invalid"
+    /** Could not be checked (outside the IBM network, LiteLLM down, secret store locked). */
+    | "unknown"
+  detail: string
+  /** ISO 8601: when the key expires, if LiteLLM tells. */
+  expiresAt?: string
+  /** ISO 8601: when the state was last checked. */
+  checkedAt?: string
+}
+
 export interface CredentialsStatus {
   github: GitHubCredential
   artifactory: ArtifactoryCredential
   ibmCloud: IbmCloudCredential
+  claudeCode: ClaudeCodeCredential
+}
+
+export interface SaveClaudeCodeRequest {
+  /** An API key from the LiteLLM page. */
+  key: string
 }
 
 export interface SaveArtifactoryRequest {
@@ -360,6 +388,9 @@ export interface SiliconHarborApi {
   /** Stores the w3id and token in Devsy's secret store and checks the token. */
   saveArtifactoryToken(req: SaveArtifactoryRequest): Promise<CredentialsStatus>
   removeArtifactoryToken(): Promise<CredentialsStatus>
+  /** Checks the LiteLLM key and stores it for the environments' sidecars. */
+  saveClaudeCodeKey(req: SaveClaudeCodeRequest): Promise<CredentialsStatus>
+  removeClaudeCodeKey(): Promise<CredentialsStatus>
 
   getSettings(): Promise<Settings>
   updateSettings(patch: Partial<Settings>): Promise<Settings>
@@ -397,6 +428,8 @@ export const IpcChannel = {
   credIbmCloudCancel: "cred:ibmcloud-cancel",
   credArtifactorySave: "cred:artifactory-save",
   credArtifactoryRemove: "cred:artifactory-remove",
+  credClaudeCodeSave: "cred:claude-code-save",
+  credClaudeCodeRemove: "cred:claude-code-remove",
   settingsGet: "settings:get",
   settingsUpdate: "settings:update",
   // main → renderer events

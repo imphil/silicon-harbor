@@ -318,6 +318,7 @@ describe("EnvironmentService", () => {
         return {
           secrets: ["SH_CA,type=mount,target=EXTRA_CA_CERTS"],
           credentialProxy: `SH_PROXY_WS_${id.toUpperCase()}`,
+          env: ["A=1", "B=two=2"],
         }
       },
     })
@@ -341,6 +342,9 @@ describe("EnvironmentService", () => {
     expect(up[up.indexOf("--credential-proxy") + 1]).toBe(
       `SH_PROXY_WS_${id.toUpperCase()}`,
     )
+    expect(
+      up.flatMap((a, i) => (a === "--workspace-env" ? [up[i + 1]] : [])),
+    ).toEqual(["A=1", "B=two=2"])
     expect(up[up.indexOf("--wait-for") + 1]).toBe("postStartCommand")
   })
 
