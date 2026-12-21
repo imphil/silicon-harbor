@@ -93,7 +93,13 @@ export function registerIpc(deps: IpcDeps): void {
   const on = (channel: string, fn: (...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, (_event, ...args) => fn(...args))
 
-  on(IpcChannel.appInfo, () => deps.appInfo())
+  on(
+    IpcChannel.appInfo,
+    async (): Promise<AppInfo> => ({
+      ...deps.appInfo(),
+      devsyVersion: await deps.client.version().catch(() => ""),
+    }),
+  )
 
   on(IpcChannel.envList, () => envs.list())
   on(IpcChannel.envGet, (id) => envs.get(IdSchema.parse(id)))

@@ -111,7 +111,13 @@ async function copyDiagnostics(): Promise<void> {
             <StructuredListRow>
               <StructuredListCell noWrap>Devsy engine</StructuredListCell>
               <StructuredListCell>
-                {info?.devsyPath ? "Bundled, pinned to this release" : "Not found"}
+                {#if !info}
+                  …
+                {:else if !info.devsyPath}
+                  Not found
+                {:else}
+                  {info.devsyVersion ? `Devsy ${info.devsyVersion}` : "Bundled"}
+                {/if}
               </StructuredListCell>
             </StructuredListRow>
             <StructuredListRow>

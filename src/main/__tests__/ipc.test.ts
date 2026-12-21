@@ -122,6 +122,13 @@ describe("IPC", () => {
     expect(fixed).toEqual(["xquartz"])
   })
 
+  it("answers app info with the bundled Devsy's version", async () => {
+    await expect(call(IpcChannel.appInfo)).resolves.toMatchObject({
+      appVersion: "0.1.0",
+      devsyVersion: "v1.27.1",
+    })
+  })
+
   it("copies diagnostics to the clipboard", async () => {
     await call(IpcChannel.diagnosticsCopy)
     expect(clipboard).toContain("Silicon Harbor diagnostics")

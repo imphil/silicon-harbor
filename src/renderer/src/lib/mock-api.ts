@@ -783,7 +783,8 @@ export function createMockApi(options: MockOptions = {}): SiliconHarborApi {
         electronVersion: "mock",
         platform: mockPlatform,
         arch: "x64",
-        devsyPath: null,
+        devsyPath: "/mock/bin/devsy",
+        devsyVersion: "v0.0.0-mock",
       }
     },
 

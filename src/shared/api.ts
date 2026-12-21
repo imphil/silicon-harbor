@@ -19,6 +19,11 @@ export interface AppInfo {
   arch: string
   /** Absolute path of the bundled Devsy CLI, or null when it is missing. */
   devsyPath: string | null
+  /**
+   * The bundled Devsy CLI's version (`devsy --version`, e.g. v1.27.1-phw.15);
+   * only in getAppInfo's answer, empty when it could not be read.
+   */
+  devsyVersion?: string
 }
 
 // ---------------------------------------------------------------------------
