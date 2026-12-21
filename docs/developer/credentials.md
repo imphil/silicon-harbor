@@ -213,9 +213,9 @@ redirects there) and pastes it into the pane once. Code: `litellm.ts`.
 
 ## How current the states are
 
-| Page          | Checked                                                                                                                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| This computer | At app start, after each fix, on "Check again", when the page opens and the last check is over 10 minutes old, and every hour in the background (keeps the header's Ready / issue status current). |
+| Page          | Checked                                                                                                                                                                                                                                 |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| This computer | At app start, after each fix, on "Check again", when the page opens and the last check is over 10 minutes old, and every hour in the background (keeps the header's Ready / issue status current).                                      |
 | Credentials   | At app start and when the window gets the focus, when the pane opens — each time only when the last check is over 10 minutes old; on "Check again", after a sign-in or a saved token. The sidecars' states every minute (see Delivery). |
 
 Each entry shows "Checked … ago".
